@@ -1,0 +1,38 @@
+import { RealtimeKitProvider, useRealtimeKitSelector } from '@cloudflare/realtimekit-react-native';
+import { MediaStream, RTCView } from '@cloudflare/react-native-webrtc';
+import { useMemo } from 'react';
+import { StyleSheet } from 'react-native';
+import { CallTiles, type CallMode } from '@/components/call-tiles';
+import { useCalls } from '@/lib/calls-context';
+
+function Video({ track, mirror, onTop }: { track: unknown; mirror?: boolean; onTop?: boolean }) {
+  const url = useMemo(() => {
+    const stream = new MediaStream(undefined);
+    stream.addTrack(track as Parameters<MediaStream['addTrack']>[0]);
+    return stream.toURL();
+  }, [track]);
+  return <RTCView streamURL={url} objectFit="cover" mirror={mirror} zOrder={onTop ? 1 : 0} style={StyleSheet.absoluteFill} />;
+}
+
+function Tiles({ onMode }: { onMode: (mode: CallMode) => void }) {
+  const joined = useRealtimeKitSelector((m) => m.participants.joined);
+  const videoOn = useRealtimeKitSelector((m) => m.self.videoEnabled);
+  const audioOn = useRealtimeKitSelector((m) => m.self.audioEnabled);
+  const myTrack = useRealtimeKitSelector((m) => m.self.videoTrack);
+  const facing = useRealtimeKitSelector((m) => (m.self.getCurrentDevices().video as unknown as { facing?: string } | undefined)?.facing);
+  return (
+    <CallTiles
+      onMode={onMode}
+      muted={!audioOn}
+      mine={videoOn && myTrack ? <Video track={myTrack} mirror={facing !== 'environment'} onTop /> : null}
+      people={joined.toArray().map((p) => ({
+        id: p.id, name: p.name, muted: !p.audioEnabled, video: p.videoEnabled && p.videoTrack ? <Video track={p.videoTrack} /> : null,
+      }))}
+    />
+  );
+}
+
+export function CallMedia({ onMode }: { onMode: (mode: CallMode) => void }) {
+  const { meeting } = useCalls();
+  return meeting ? <RealtimeKitProvider value={meeting}><Tiles onMode={onMode} /></RealtimeKitProvider> : null;
+}

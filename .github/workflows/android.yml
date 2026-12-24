@@ -1,0 +1,51 @@
+name: Android
+
+on:
+  push:
+    branches: [master]
+    paths-ignore: ['**.md', 'convex/**', 'tests/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      EXPO_PUBLIC_CONVEX_URL: ${{ secrets.EXPO_PUBLIC_CONVEX_URL }}
+      EXPO_PUBLIC_FIREBASE_API_KEY: ${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY }}
+      EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - name: Add the Firebase file
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: printf '%s' "$GOOGLE_SERVICES_JSON" > google-services.json
+      - run: npx expo prebuild -p android
+      - name: Build the development app
+        working-directory: android
+        # arm64 only: every current phone. An emulator on a PC needs x86_64 added.
+        run: ./gradlew :app:assembleDebug -x lint -x test --build-cache -PreactNativeArchitectures=arm64-v8a
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chat-dev-android
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14

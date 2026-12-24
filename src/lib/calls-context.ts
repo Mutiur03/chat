@@ -1,0 +1,46 @@
+import type RealtimeKitClient from '@cloudflare/realtimekit';
+import { createContext, use } from 'react';
+import type { FunctionReturnType } from 'convex/server';
+import { api } from '../../convex/_generated/api';
+import type { Id } from '../../convex/_generated/dataModel';
+import { convex } from './backend';
+
+export type CallInfo = {
+  /** Server id. Unknown for a moment while an outgoing call is being created. */
+  callId: Id<'calls'> | null;
+  conversationId: Id<'conversations'>;
+  title: string;
+  video: boolean;
+  isGroup: boolean;
+  phase: 'connecting' | 'ringing' | 'connected';
+  connectedAt: number | null;
+  muted: boolean;
+  cameraOn: boolean;
+  speaker: boolean;
+};
+export type StartCall = { conversationId: Id<'conversations'>; title: string; isGroup: boolean; video: boolean };
+
+export type Calls = {
+  current: CallInfo | null;
+  meeting: RealtimeKitClient | undefined;
+  start: (options: StartCall) => Promise<void>;
+  hangUp: () => void;
+  toggleMute: () => void;
+  toggleCamera: () => void;
+  flipCamera: () => void;
+  toggleSpeaker: () => void;
+};
+
+export type Call = FunctionReturnType<typeof api.calls.mine>[number];
+export type Join = FunctionReturnType<typeof api.calls.start>;
+export const RING_MS = 45_000; // same as the timeouts in app.config.ts
+export const isOver = (call: Call) => call.status !== 'ringing' && call.status !== 'active';
+export const leaveOnServer = (call_id: Id<'calls'>) =>
+  convex.mutation(api.calls.leave, { call_id }).catch((e) => console.warn('Leaving call failed', e));
+
+export const CallsContext = createContext<Calls | null>(null);
+export function useCalls() {
+  const value = use(CallsContext);
+  if (!value) throw new Error('useCalls needs CallProvider');
+  return value;
+}

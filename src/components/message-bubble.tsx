@@ -1,0 +1,171 @@
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { Image } from 'expo-image';
+import { memo, useEffect, useState } from 'react';
+import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Icon } from '@/components/icon';
+import { Ruler } from '@/components/ticks';
+import { IconButton, Text } from '@/components/ui';
+import { errorText } from '@/lib/backend';
+import type { Message } from '@/lib/chat';
+import { notice } from '@/lib/dialogs';
+import { clock, duration, fileSize } from '@/lib/format';
+import { openFile } from '@/lib/media';
+import type { Pending } from '@/lib/outbox';
+import { useColors } from '@/lib/theme';
+
+export type Item = { type: 'sent'; message: Message } | { type: 'pending'; message: Pending };
+type Status = 'pending' | 'failed' | 'sent' | 'read' | null;
+
+const STATUS: Record<NonNullable<Status>, string> = { pending: 'Sending', failed: 'Not sent', sent: 'Sent', read: 'Read' };
+
+/** `last` closes a run of messages from one person: it gets the pointed corner, the time and the status. */
+export const MessageBubble = memo(function MessageBubble({ item, mine, sender, status, last, onLongPress }: {
+  item: Item; mine: boolean; sender: string | null; status: Status; last: boolean; onLongPress: (item: Item) => void;
+}) {
+  const c = useColors();
+  const m = item.message;
+  const deleted = item.type === 'sent' && !!item.message.deleted_at;
+  const localUri = item.type === 'pending' ? item.message.file?.uri : undefined;
+  const url = item.type === 'sent' ? item.message.media_url : null;
+  const failed = item.type === 'pending' ? item.message.error : undefined;
+  const photo = m.kind === 'image' && !deleted;
+  const label = status === 'pending' ? STATUS.pending : `${status && !deleted ? `${STATUS[status]} ` : ''}${clock(m.created_at)}`;
+
+  return (
+    <View style={{ alignItems: mine ? 'flex-end' : 'flex-start', paddingHorizontal: 16, paddingVertical: 2 }}>
+      {sender ? <Text size={13} color={c.muted} style={styles.meta}>{sender}</Text> : null}
+      <Pressable
+        onLongPress={() => onLongPress(item)}
+        onPress={failed ? () => onLongPress(item) : undefined}
+        accessibilityHint="Hold for options"
+        style={[
+          styles.bubble, { backgroundColor: mine ? c.mine : c.card }, photo && { paddingHorizontal: 0, paddingVertical: 0 },
+          last && (mine ? { borderBottomRightRadius: 6 } : { borderBottomLeftRadius: 6 }),
+        ]}
+      >
+        {deleted ? (
+          <Text color={mine ? c.onMineMuted : c.muted}>Message deleted</Text>
+        ) : photo ? (
+          <ImageBody url={url} localUri={localUri} />
+        ) : m.kind === 'voice' ? (
+          <VoiceBody mine={mine} url={url} localUri={localUri} ms={(item.type === 'sent' ? item.message.media_duration_ms : item.message.file?.durationMs) ?? 0} />
+        ) : m.kind === 'file' ? (
+          <FileBody
+            mine={mine}
+            url={url}
+            name={(item.type === 'sent' ? item.message.media_name : item.message.file?.name) ?? 'File'}
+            mime={item.type === 'sent' ? item.message.media_mime : null}
+            size={item.type === 'sent' ? item.message.media_size : null}
+          />
+        ) : (
+          <Text selectable={false} color={mine ? c.onMine : c.text}>{m.body}</Text>
+        )}
+      </Pressable>
+      {failed ? <Text size={13} color={c.danger} style={styles.meta}>Not sent. {failed} Tap for options.</Text>
+        : last ? <Text size={13} color={c.muted} style={styles.meta}>{label}</Text> : null}
+    </View>
+  );
+});
+
+function ImageBody({ url, localUri }: { url: string | null; localUri?: string }) {
+  const c = useColors();
+  const insets = useSafeAreaInsets();
+  const [open, setOpen] = useState(false);
+  const uri = localUri ?? url;
+  const source = uri ? { uri } : null;
+  return (
+    <>
+      <Pressable accessibilityRole="imagebutton" accessibilityLabel="Photo" disabled={!source} onPress={() => setOpen(true)}>
+        <View style={{ width: 270, height: 220, backgroundColor: c.sunk, justifyContent: 'center' }}>
+          {source ? <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" transition={120} /> : <ActivityIndicator color={c.accent} />}
+        </View>
+      </Pressable>
+      <Modal visible={open} onRequestClose={() => setOpen(false)} animationType="fade" statusBarTranslucent>
+        <View style={{ flex: 1, backgroundColor: '#05090A' }}>
+          {source ? <Image source={source} style={{ flex: 1 }} contentFit="contain" /> : null}
+          <View style={{ position: 'absolute', top: insets.top + 8, right: 12 }}>
+            <IconButton icon="close" label="Close photo" color="#fff" onPress={() => setOpen(false)} />
+          </View>
+        </View>
+      </Modal>
+    </>
+  );
+}
+
+function VoiceBody({ mine, url, localUri, ms }: { mine: boolean; url: string | null; localUri?: string; ms: number }) {
+  const c = useColors();
+  const player = useAudioPlayer(null);
+  const status = useAudioPlayerStatus(player);
+  const [loaded, setLoaded] = useState(false);
+  const total = ms || status.duration * 1000 || 0;
+  const progress = total ? Math.min(1, (status.currentTime * 1000) / total) : 0;
+
+  useEffect(() => {
+    if (!status.didJustFinish) return;
+    player.pause();
+    player.seekTo(0);
+  }, [status.didJustFinish, player]);
+
+  function toggle() {
+    try {
+      if (status.playing) return player.pause();
+      if (!loaded) {
+        player.replace({ uri: localUri ?? url! });
+        setLoaded(true);
+      }
+      player.play();
+    } catch (e) {
+      notice('Could not play', errorText(e));
+    }
+  }
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginVertical: -4, marginLeft: -10 }}>
+      <IconButton
+        icon={status.playing ? 'pause' : 'play'} label={status.playing ? 'Pause voice message' : 'Play voice message'}
+        color={mine ? c.onMine : c.text} onPress={toggle}
+      />
+      <Ruler lit={Math.round(progress * 31)} on={mine ? c.onMine : c.accent} off={mine ? '#7FAAB1' : c.tick} />
+      <Text size={14} color={mine ? c.onMineMuted : c.muted} style={{ minWidth: 32, textAlign: 'right', fontVariant: ['tabular-nums'] }}>
+        {duration(status.playing ? status.currentTime * 1000 : total)}
+      </Text>
+    </View>
+  );
+}
+
+function FileBody({ mine, url, name, mime, size }: { mine: boolean; url: string | null; name: string; mime: string | null; size: number | null }) {
+  const c = useColors();
+  const [busy, setBusy] = useState(false);
+  const tint = mine ? c.onMine : c.accent;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open ${name}`}
+      disabled={!url || busy}
+      onPress={async () => {
+        setBusy(true);
+        try {
+          await openFile(url!, name, mime);
+        } catch (e) {
+          notice('Could not open file', errorText(e));
+        } finally {
+          setBusy(false);
+        }
+      }}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginLeft: -6 }}
+    >
+      <View style={{ width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: mine ? 'rgba(255,255,255,0.13)' : c.sunk }}>
+        {busy ? <ActivityIndicator color={tint} /> : <Icon name="file" size={22} color={tint} />}
+      </View>
+      <View style={{ flexShrink: 1 }}>
+        <Text numberOfLines={2} size={16} weight={500} color={mine ? c.onMine : c.text}>{name}</Text>
+        {size ? <Text size={14} color={mine ? c.onMineMuted : c.muted}>{fileSize(size)}</Text> : null}
+      </View>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  bubble: { maxWidth: '82%', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, overflow: 'hidden' },
+  meta: { paddingHorizontal: 6, paddingVertical: 2, fontVariant: ['tabular-nums'] },
+});
