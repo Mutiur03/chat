@@ -4,18 +4,19 @@ import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, FlatList, KeyboardAvoidingView, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CallPill } from '@/components/call-bar';
 import { Composer } from '@/components/composer';
-import { MessageBubble, type Item } from '@/components/message-bubble';
+import { CallBubble, MessageBubble, type Item } from '@/components/message-bubble';
 import { Avatar, Button, IconButton, Text } from '@/components/ui';
 import { convex, errorText } from '@/lib/backend';
-import { useCalls } from '@/lib/calls-context';
-import { useChats, useMembers, useMessages, useTyping, type ChatId } from '@/lib/chat';
+import { useCalls, type Call } from '@/lib/calls-context';
+import { useCallHistory, useChats, useMembers, useMessages, useTyping, type ChatId } from '@/lib/chat';
 import { choose, notice, type Choice } from '@/lib/dialogs';
 import { dayLabel, lastSeen } from '@/lib/format';
 import { discard, retry, useOutbox } from '@/lib/outbox';
 import { setOpenConversation } from '@/lib/push';
 import { useLive, useMe, useReady } from '@/lib/session';
-import { useColors } from '@/lib/theme';
+import { useColors, useWide } from '@/lib/theme';
 import { api } from '../../../convex/_generated/api';
 
 export default function Chat() {
@@ -23,7 +24,11 @@ export default function Chat() {
   return <ChatScreen key={id} id={id} />;
 }
 
+/** A line of the chat. A call has the same three fields a message is placed by. */
+type Line = Item | { type: 'call'; call: Call; message: { id: string; sender_id: string; created_at: number } };
 const RUN_MS = 5 * 60_000;
+
+const openInfo = (id: string) => router.push(`/message/${id}`);
 
 function useAppActive() {
   const [active, setActive] = useState(AppState.currentState !== 'background');
@@ -36,6 +41,7 @@ function useAppActive() {
 
 function ChatScreen({ id }: { id: ChatId }) {
   const c = useColors();
+  const wide = useWide();
   const me = useMe();
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
@@ -43,7 +49,8 @@ function ChatScreen({ id }: { id: ChatId }) {
   const conversation = conversations?.find((x) => x.id === id);
   const isGroup = conversation?.kind === 'group';
   const title = conversation?.title ?? 'Chat';
-  const { messages, loadOlder } = useMessages(id);
+  const { messages, complete, loadOlder } = useMessages(id);
+  const calls = useCallHistory(id);
   const members = useMembers(id);
   const ready = useReady();
   const { typing, sendTyping } = useTyping(id);
@@ -66,18 +73,26 @@ function ChatScreen({ id }: { id: ChatId }) {
 
   const liveCall = useLive(api.calls.live, { conversation_id: id });
 
-  const items = useMemo<Item[]>(() => {
+  const items = useMemo<Line[]>(() => {
     const sent = new Set(messages.map((m) => m.id));
     const pending = outbox.filter((p) => p.conversation_id === id && !sent.has(p.id)).reverse();
+    // Older calls wait until the messages around them are loaded.
+    const from = complete ? 0 : (messages.at(-1)?.created_at ?? 0);
     return [
-      ...pending.map((message): Item => ({ type: 'pending', message })),
-      ...messages.map((message): Item => ({ type: 'sent', message })),
+      ...pending.map((message): Line => ({ type: 'pending', message })),
+      ...[
+        ...messages.map((message): Line => ({ type: 'sent', message })),
+        ...calls.filter((x) => x.created_at >= from).map((call): Line => ({ type: 'call', call, message: { id: call.id, sender_id: call.caller_id, created_at: call.created_at } })),
+      ].sort((a, b) => b.message.created_at - a.message.created_at),
     ];
-  }, [messages, outbox, id]);
+  }, [messages, complete, calls, outbox, id]);
   const names = useMemo(() => new Map(members.map((m) => [m.user_id, m.name])), [members]);
-  // Read means every other person has seen it.
+  // A tick counts once it is true for every other person.
   const others = members.filter((m) => m.user_id !== me);
   const readUpTo = others.length ? Math.min(...others.map((m) => m.last_read_at)) : 0;
+  const deliveredUpTo = others.length ? Math.min(...others.map((m) => m.last_delivered_at ?? 0)) : 0;
+  // Missing in a copy saved by an older version of the app.
+  const hasReceipts = others.some((m) => m.last_delivered_at !== undefined);
   const canSend = members.length === 0 || members.some((m) => m.user_id === me);
 
   const showOptions = useCallback((item: Item) => {
@@ -93,13 +108,14 @@ function ChatScreen({ id }: { id: ChatId }) {
     const choices: Choice[] = [];
     if (m.body) choices.push({ text: 'Copy', icon: 'copy', onPress: () => void Clipboard.setStringAsync(m.body!) });
     if (m.sender_id === me) {
+      if (hasReceipts) choices.push({ text: 'Message info', icon: 'info', onPress: () => openInfo(m.id) });
       choices.push({
         text: 'Delete for everyone', icon: 'trash', destructive: true,
         onPress: () => void convex.mutation(api.messages.remove, { id: m.id }).catch((e) => notice('Could not delete', errorText(e))),
       });
     }
     if (choices.length) choose(m.body ?? { image: 'Photo', voice: 'Voice message', file: m.media_name ?? 'File' }[m.kind as string] ?? 'Message', choices);
-  }, [me]);
+  }, [me, hasReceipts]);
 
   const otherSeenAt = seenAt.get(conversation?.other_id ?? '');
   const typingNames = typing.map((x) => names.get(x) ?? 'Someone');
@@ -110,6 +126,10 @@ function ChatScreen({ id }: { id: ChatId }) {
     : otherSeenAt ? lastSeen(otherSeenAt) : '';
   const callable = !!conversation && canSend && (isGroup || !!conversation.other_id);
   const call = (video: boolean) => start({ conversationId: id, title, isGroup, video });
+  const callAgain = () => choose(`Call ${title}`, [
+    { text: 'Voice call', icon: 'phone', onPress: () => void call(false) },
+    { text: 'Video call', icon: 'video', onPress: () => void call(true) },
+  ]);
 
   return (
     <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={headerHeight} style={{ flex: 1, backgroundColor: c.bg }}>
@@ -117,9 +137,12 @@ function ChatScreen({ id }: { id: ChatId }) {
         options={{
           title,
           headerTitleAlign: 'left',
+          // Beside the list there is nowhere to go back to.
+          headerBackVisible: !wide,
+          headerLeft: wide ? () => null : undefined,
           headerTitle: () => (
             <Pressable accessibilityRole="button" accessibilityLabel={`${title}, ${subtitle}. Open details`} onPress={() => router.push(`/info/${id}`)}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 11, maxWidth: 220, minHeight: 44 }}>
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 11, maxWidth: wide ? 420 : 220, minHeight: 44 }}>
               <Avatar name={title} image={conversation?.avatar_url} size={40} group={isGroup} />
               <View style={{ flexShrink: 1 }}>
                 <Text numberOfLines={1} weight={600} style={{ lineHeight: 22 }}>{title}</Text>
@@ -135,6 +158,7 @@ function ChatScreen({ id }: { id: ChatId }) {
           ),
         }}
       />
+      {wide ? null : <CallPill style={{ marginHorizontal: 16, marginTop: 4 }} />}
       {liveCall && !current && callable ? (
         <View style={{ marginHorizontal: 16, marginTop: 4, padding: 4, paddingLeft: 20, borderRadius: 26, backgroundColor: c.mine, flexDirection: 'row', alignItems: 'center' }}>
           <Text size={16} weight={500} color={c.onMine} style={{ flex: 1 }}>Call in progress</Text>
@@ -149,33 +173,31 @@ function ChatScreen({ id }: { id: ChatId }) {
         onEndReachedThreshold={0.5}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingVertical: 8 }}
+        contentContainerStyle={{ paddingVertical: 8, width: '100%', maxWidth: 860, alignSelf: 'center' }}
         renderItem={({ item, index }) => {
           const m = item.message;
           const older = items[index + 1]?.message;
           const mine = item.type === 'pending' || item.message.sender_id === me;
           const newDay = !older || dayLabel(older.created_at) !== dayLabel(m.created_at);
-          const senderId = item.type === 'sent' ? item.message.sender_id : me;
+          const senderId = item.type === 'pending' ? me : item.message.sender_id;
           const olderItem = items[index + 1];
-          const sameSender = olderItem?.type === 'sent' && olderItem.message.sender_id === senderId && !newDay;
-          const statusOf = (x: Item) =>
-            x.type === 'pending' ? (x.message.error ? 'failed' : 'pending')
-              : x.message.sender_id !== me ? null : x.message.created_at <= readUpTo ? 'read' : 'sent';
+          const sameSender = !!olderItem && olderItem.type !== 'pending' && olderItem.message.sender_id === senderId && !newDay;
+          const statusOf = (x: Line) =>
+            x.type === 'call' ? null : x.type === 'pending' ? (x.message.error ? 'failed' : 'pending')
+              : x.message.sender_id !== me ? null : x.message.created_at <= readUpTo ? 'seen' : x.message.created_at <= deliveredUpTo ? 'delivered' : 'sent';
           const newer = items[index - 1];
-          const last = !newer || (newer.type === 'pending' ? me : newer.message.sender_id) !== senderId
+          const last = !newer || newer.type === 'call' || (newer.type === 'pending' ? me : newer.message.sender_id) !== senderId
             || statusOf(newer) !== statusOf(item) || newer.message.created_at - m.created_at > RUN_MS
             || dayLabel(newer.message.created_at) !== dayLabel(m.created_at);
+          const sender = isGroup && !mine && !sameSender ? (names.get(senderId ?? '') ?? 'Former member') : null;
           return (
             <View>
               {newDay ? <Text size={13} color={c.muted} style={{ alignSelf: 'center', paddingVertical: 10 }}>{dayLabel(m.created_at)}</Text> : null}
-              <MessageBubble
-                item={item}
-                mine={mine}
-                sender={isGroup && !mine && !sameSender ? (names.get(senderId ?? '') ?? 'Former member') : null}
-                status={statusOf(item)}
-                last={last}
-                onLongPress={showOptions}
-              />
+              {item.type === 'call' ? (
+                <CallBubble call={item.call} mine={mine} sender={sender} onPress={callable && !current ? callAgain : undefined} />
+              ) : (
+                <MessageBubble item={item} mine={mine} sender={sender} status={statusOf(item)} last={last} onLongPress={showOptions} onInfo={hasReceipts ? openInfo : undefined} />
+              )}
             </View>
           );
         }}

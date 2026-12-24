@@ -41,7 +41,7 @@ export default function NewChat() {
         onToggle={(id) => setSelected((all) => (all.includes(id) ? all.filter((x) => x !== id) : [...all, id]))}
       />
       {selected.length ? (
-        <View style={{ paddingHorizontal: 24, paddingTop: 16, paddingBottom: insets.bottom + 16, gap: 16, borderTopWidth: 1, borderColor: c.line }}>
+        <View style={{ paddingHorizontal: 24, paddingTop: 16, paddingBottom: insets.bottom + 16, gap: 16, borderTopWidth: 1, borderColor: c.line, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
           {isGroup ? <Field label="Group name" value={title} onChangeText={setTitle} maxLength={80} /> : null}
           <ErrorText>{error}</ErrorText>
           <Button title={isGroup ? `Create group with ${selected.length} people` : 'Start chat'} busy={busy} disabled={isGroup && !title.trim()} onPress={create} />

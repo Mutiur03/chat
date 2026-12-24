@@ -16,6 +16,9 @@ export function dayLabel(ms: number) {
 /** Time for today, otherwise the day. */
 export const shortWhen = (ms: number) => (dayLabel(ms) === 'Today' ? clock(ms) : dayLabel(ms));
 
+/** "Today, 4:40 PM" */
+export const fullWhen = (ms: number) => `${dayLabel(ms)}, ${clock(ms)}`;
+
 export function lastSeen(ms: number) {
   const label = dayLabel(ms);
   return `last seen ${label === 'Today' || label === 'Yesterday' ? `${label.toLowerCase()} at ${clock(ms)}` : label}`;

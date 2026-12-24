@@ -60,18 +60,20 @@ export default function CallScreen() {
         </View>
         {call.cameraOn ? <IconButton icon="flip" label="Flip camera" color={look.text} back={onVideo} onPress={flipCamera} /> : <View style={{ width: 44 }} />}
       </View>
-      <View style={[styles.panel, { bottom: insets.bottom + 12, backgroundColor: onVideo }]}>
-        {shown === 'video' ? (
-          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12, paddingHorizontal: 8 }}>
-            <Text accessibilityRole="header" numberOfLines={1} size={20} weight={600} color={look.text} style={{ flex: 1 }}>{call.title}</Text>
-            <Text color={look.muted} style={styles.time}>{status}</Text>
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: 12, right: 12, bottom: insets.bottom + 12, alignItems: 'center' }}>
+        <View style={[styles.panel, { backgroundColor: onVideo }]}>
+          {shown === 'video' ? (
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12, paddingHorizontal: 8 }}>
+              <Text accessibilityRole="header" numberOfLines={1} size={20} weight={600} color={look.text} style={{ flex: 1 }}>{call.title}</Text>
+              <Text color={look.muted} style={styles.time}>{status}</Text>
+            </View>
+          ) : null}
+          <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
+            {Platform.OS === 'web' ? null : <Control icon="speaker" label="Speaker" on={call.speaker} onPress={toggleSpeaker} />}
+            <Control icon="micOff" label="Mute" on={call.muted} onPress={toggleMute} />
+            <Control icon="video" label="Camera" on={call.cameraOn} onPress={toggleCamera} />
+            <Control icon="phone" label="End call" danger onPress={hangUp} />
           </View>
-        ) : null}
-        <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
-          {Platform.OS === 'web' ? null : <Control icon="speaker" label="Speaker" on={call.speaker} onPress={toggleSpeaker} />}
-          <Control icon="micOff" label="Mute" on={call.muted} onPress={toggleMute} />
-          <Control icon="video" label="Camera" on={call.cameraOn} onPress={toggleCamera} />
-          <Control icon="phone" label="End call" danger onPress={hangUp} />
         </View>
       </View>
     </View>
@@ -95,5 +97,5 @@ function Control({ icon, label, on, danger, onPress }: { icon: IconName; label: 
 const styles = StyleSheet.create({
   time: { fontVariant: ['tabular-nums'] },
   control: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
-  panel: { position: 'absolute', left: 12, right: 12, maxWidth: 480, marginHorizontal: 'auto', padding: 14, gap: 14, borderRadius: 34 },
+  panel: { width: '100%', maxWidth: 460, padding: 14, gap: 14, borderRadius: 34 },
 });

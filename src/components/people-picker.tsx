@@ -23,7 +23,7 @@ export function PeoplePicker({ selected, onToggle, exclude = [], header }: {
       keyExtractor={(p) => p.id}
       extraData={selected}
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ flexGrow: 1 }}
+      contentContainerStyle={{ flexGrow: 1, width: '100%', maxWidth: 560, alignSelf: 'center' }}
       ListHeaderComponent={
         <>
           {header}

@@ -27,6 +27,25 @@ export const membership = (ctx: QueryCtx, conversation: Id<"conversations">, uid
 export const membersOf = (ctx: QueryCtx, conversation: Id<"conversations">) =>
   ctx.db.query("members").withIndex("by_conversation_user", (q) => q.eq("conversation_id", conversation)).collect();
 
+export async function setOnline(ctx: MutationCtx, user_id: string, online: boolean) {
+  const row = await ctx.db.query("presence").withIndex("by_user", (q) => q.eq("user_id", user_id)).unique();
+  if (row) await ctx.db.patch(row._id, { online, seen_at: Date.now() });
+  else await ctx.db.insert("presence", { user_id, online, seen_at: Date.now() });
+}
+
+export const deliveredUpTo = (m: Doc<"members">) => Math.max(m.last_read_at, m.last_delivered_at ?? 0);
+
+/** Notes that this person got, or saw, everything in the chat so far. Writes nothing when nothing is new. */
+export async function receive(ctx: MutationCtx, my: Doc<"members">, kind: "delivered" | "seen") {
+  const { conversation_id, user_id } = my;
+  const last = await ctx.db.query("messages").withIndex("by_conversation", (q) => q.eq("conversation_id", conversation_id)).order("desc").first();
+  const up_to = last?._creationTime ?? 0;
+  if (up_to <= (kind === "seen" ? my.last_read_at : deliveredUpTo(my))) return;
+  await ctx.db.patch(my._id, kind === "seen" ? { last_read_at: up_to } : { last_delivered_at: up_to });
+  await ctx.db.insert("receipts", { conversation_id, user_id, kind, up_to, at: Date.now() });
+  if (kind === "seen") await setOnline(ctx, user_id, true); // nobody reads while offline
+}
+
 export const avatarUrl = async (ctx: QueryCtx, user: Doc<"users"> | null) =>
   user?.avatar_key ? await ctx.storage.getUrl(user.avatar_key) : null;
 

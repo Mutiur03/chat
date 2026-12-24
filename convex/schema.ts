@@ -21,10 +21,20 @@ export default defineSchema({
     conversation_id: v.id("conversations"),
     user_id: v.string(),
     role: v.union(v.literal("admin"), v.literal("member")),
-    last_read_at: v.number(),
+    last_read_at: v.number(), // everything up to this message time has been seen
+    last_delivered_at: v.optional(v.number()), // the same for delivered; what was seen was delivered too
   })
     .index("by_user", ["user_id"])
     .index("by_conversation_user", ["conversation_id", "user_id"]),
+
+  // When people got and saw messages. One row covers every message up to `up_to` that no earlier row covers.
+  receipts: defineTable({
+    conversation_id: v.id("conversations"),
+    user_id: v.string(),
+    kind: v.union(v.literal("delivered"), v.literal("seen")),
+    up_to: v.number(),
+    at: v.number(),
+  }).index("by_user", ["user_id", "conversation_id", "kind", "up_to"]),
 
   messages: defineTable({
     client_id: v.string(), // made by the app, so a retried send cannot duplicate

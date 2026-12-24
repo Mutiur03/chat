@@ -2,7 +2,7 @@ import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { mutation, query } from "./_generated/server";
-import { claimFile, cleanText, devicesOf, dmBlocked, membership, membersOf, refuse, requireUser, userByUid, viewer } from "./lib";
+import { avatarUrl, claimFile, cleanText, deliveredUpTo, devicesOf, dmBlocked, membership, membersOf, receive, refuse, requireUser, setOnline, userByUid, viewer } from "./lib";
 
 /** Newest first. */
 export const list = query({
@@ -31,6 +31,35 @@ export const list = query({
       })),
     );
     return { ...result, page };
+  },
+});
+
+/** Who got and saw one of my messages, and when. Null for anyone else's message. */
+export const receipts = query({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const uid = await viewer(ctx);
+    const m = await ctx.db.query("messages").withIndex("by_client_id", (q) => q.eq("client_id", id)).unique();
+    if (!uid || !m || m.sender_id !== uid || !(await membership(ctx, m.conversation_id, uid))) return null;
+    const sent_at = m._creationTime;
+    const people = (await membersOf(ctx, m.conversation_id)).filter((x) => x.user_id !== uid && x._creationTime < sent_at);
+    return {
+      sent_at,
+      people: await Promise.all(people.map(async (x) => {
+        const first = async (kind: "delivered" | "seen") =>
+          (await ctx.db.query("receipts")
+            .withIndex("by_user", (q) => q.eq("user_id", x.user_id).eq("conversation_id", m.conversation_id).eq("kind", kind).gte("up_to", sent_at))
+            .first())?.at ?? null;
+        const user = await userByUid(ctx, x.user_id);
+        const seen_at = await first("seen");
+        return {
+          user_id: x.user_id, name: user?.name ?? "Deleted account", avatar_url: await avatarUrl(ctx, user),
+          // The times are null for messages from before they were recorded.
+          seen: x.last_read_at >= sent_at, seen_at,
+          delivered: deliveredUpTo(x) >= sent_at, delivered_at: (await first("delivered")) ?? seen_at,
+        };
+      })),
+    };
   },
 });
 
@@ -83,10 +112,12 @@ export const send = mutation({
         media_duration_ms: media.media_duration_ms,
       };
     }
+    await receive(ctx, my, "seen"); // whoever answers has seen what came before
     const messageId = await ctx.db.insert("messages", { client_id: id, conversation_id, sender_id, kind, ...content });
     const at = (await ctx.db.get(messageId))!._creationTime;
     await ctx.db.patch(conversation_id, { last_message_at: at });
-    await ctx.db.patch(my._id, { last_read_at: at }); // your own message means you have read everything before it
+    await ctx.db.patch(my._id, { last_read_at: at });
+    await setOnline(ctx, sender_id, true);
 
     const others = (await membersOf(ctx, conversation_id)).map((m) => m.user_id).filter((x) => x !== sender_id);
     const devices = await devicesOf(ctx, others);

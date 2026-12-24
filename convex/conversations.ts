@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
-import { avatarUrl, cleanText, dropMember, membership, membersOf, refuse, requireUser, userByUid, viewer } from "./lib";
+import { avatarUrl, cleanText, deliveredUpTo, dropMember, membership, membersOf, receive, refuse, requireUser, userByUid, viewer } from "./lib";
 
 /** My chats, newest first, with the last message and the unread count (stops at 100). */
 export const mine = query({
@@ -15,11 +15,18 @@ export const mine = query({
         const c = (await ctx.db.get(my.conversation_id))!;
         const messages = () => ctx.db.query("messages").withIndex("by_conversation", (q) => q.eq("conversation_id", c._id));
         const last = await messages().order("desc").first();
+        const calls = await Promise.all(
+          (["ringing", "active", "ended", "missed", "declined"] as const).map((status) =>
+            ctx.db.query("calls").withIndex("by_conversation_status", (q) => q.eq("conversation_id", c._id).eq("status", status)).order("desc").first(),
+          ),
+        );
+        const call = calls.filter((x) => x !== null).sort((a, b) => b._creationTime - a._creationTime)[0];
         const recent = await ctx.db
           .query("messages")
           .withIndex("by_conversation", (q) => q.eq("conversation_id", c._id).gt("_creationTime", my.last_read_at))
           .take(100);
         const otherId = c.dm_key?.split(":").find((x) => x !== uid);
+        const people = last?.sender_id === uid && !last.deleted_at ? (await membersOf(ctx, c._id)).filter((m) => m.user_id !== uid) : [];
         const other = otherId ? await userByUid(ctx, otherId) : null;
         return {
           id: c._id,
@@ -27,11 +34,17 @@ export const mine = query({
           title: c.title ?? other?.name ?? "Deleted account",
           avatar_url: await avatarUrl(ctx, other),
           other_id: other?.uid ?? null,
-          last_message_at: c.last_message_at,
+          last_message_at: Math.max(c.last_message_at, call?._creationTime ?? 0),
           last_sender_id: last?.sender_id ?? null,
           last_kind: last?.kind ?? null,
           last_body: last?.body?.slice(0, 200) ?? null,
           last_deleted: !!last?.deleted_at,
+          /** How far my own last message got. Null when the last message is not mine. */
+          last_status: !last || !people.length ? null
+            : people.every((m) => m.last_read_at >= last._creationTime) ? ("seen" as const)
+            : people.every((m) => deliveredUpTo(m) >= last._creationTime) ? ("delivered" as const) : ("sent" as const),
+          /** Set when the newest thing in the chat is a call. */
+          last_call: call && call._creationTime > (last?._creationTime ?? 0) ? { caller_id: call.caller_id, video: call.video, status: call.status } : null,
           unread: recent.filter((m) => m.sender_id !== uid && !m.deleted_at).length,
         };
       }),
@@ -50,7 +63,7 @@ export const members = query({
       rows.map(async (m) => {
         const user = await userByUid(ctx, m.user_id);
         return {
-          user_id: m.user_id, role: m.role, last_read_at: m.last_read_at,
+          user_id: m.user_id, role: m.role, last_read_at: m.last_read_at, last_delivered_at: deliveredUpTo(m),
           name: user?.name ?? "Deleted account", avatar_url: await avatarUrl(ctx, user),
         };
       }),
@@ -131,9 +144,17 @@ export const markRead = mutation({
   args: { conversation_id: v.id("conversations") },
   handler: async (ctx, { conversation_id }) => {
     const my = await membership(ctx, conversation_id, await requireUser(ctx));
-    const last = await ctx.db.query("messages").withIndex("by_conversation", (q) => q.eq("conversation_id", conversation_id)).order("desc").first();
-    // Writing nothing when there is nothing new keeps other people's screens from refreshing.
-    if (my && last && last._creationTime > my.last_read_at) await ctx.db.patch(my._id, { last_read_at: last._creationTime });
+    if (my) await receive(ctx, my, "seen");
+  },
+});
+
+/** The app has everything that was sent to me so far, in all my chats. */
+export const markDelivered = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const uid = await requireUser(ctx);
+    const rows = await ctx.db.query("members").withIndex("by_user", (q) => q.eq("user_id", uid)).collect();
+    for (const my of rows) await receive(ctx, my, "delivered");
   },
 });
 

@@ -13,6 +13,9 @@ export type { IconName };
 /** Browsers draw a box around a focused input; ours show focus with the line and the cursor. */
 export const noOutline = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null;
 
+/** Only browsers with a mouse report this, and React Native's types leave it out. */
+export const isHovered = (state: object) => 'hovered' in state && !!state.hovered;
+
 /** Each weight is its own font file, so set `weight` here and never `fontWeight` in a style. */
 export function Text({ size = 17, weight = 400, color, style, ...props }: TextProps & { size?: number; weight?: keyof typeof font; color?: string }) {
   const c = useColors();
@@ -130,6 +133,16 @@ export function Card({ children }: { children: ReactNode }) {
   return <View style={{ marginHorizontal: 16, paddingVertical: 4, borderRadius: 22, overflow: 'hidden', backgroundColor: c.card }}>{children}</View>;
 }
 
+/** Sits on the corner of an icon. `ring` is the colour behind the icon. */
+export function CountBadge({ count, ring }: { count: number; ring: string }) {
+  const c = useColors();
+  return count ? (
+    <View style={[styles.badge, { borderColor: ring, backgroundColor: c.accent }]}>
+      <Text size={11} weight={600} color={c.onAccent} allowFontScaling={false} style={{ lineHeight: 14 }}>{count > 99 ? '99+' : count}</Text>
+    </View>
+  ) : null;
+}
+
 /** One line in a Card or a sheet. */
 export function Action({ icon, title, color, disabled, onPress }: {
   icon?: IconName; title: string; color?: string; disabled?: boolean; onPress: () => void;
@@ -138,7 +151,7 @@ export function Action({ icon, title, color, disabled, onPress }: {
   return (
     <Pressable
       accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
-      style={({ pressed }) => [styles.action, { opacity: disabled ? 0.45 : 1 }, pressed && { backgroundColor: c.sunk }]}
+      style={(state) => [styles.action, { opacity: disabled ? 0.45 : 1 }, (state.pressed || isHovered(state)) && { backgroundColor: c.sunk }]}
     >
       {icon ? <Icon name={icon} size={22} color={color ?? c.text} /> : null}
       <Text weight={500} color={color} style={{ flex: 1 }}>{title}</Text>
@@ -146,21 +159,31 @@ export function Action({ icon, title, color, disabled, onPress }: {
   );
 }
 
-export function Row({ left, title, subtitle, subtitleColor, right, onPress, bold, tight }: {
-  left?: ReactNode; title: string; subtitle?: string; subtitleColor?: string; right?: ReactNode; onPress?: () => void; bold?: boolean; tight?: boolean;
+export function Row({ left, title, subtitle, subtitleLeft, subtitleColor, right, onPress, bold, tight, selected }: {
+  left?: ReactNode; title: string; subtitle?: string; subtitleLeft?: ReactNode; subtitleColor?: string; right?: ReactNode; onPress?: () => void; bold?: boolean; tight?: boolean; selected?: boolean;
 }) {
   const c = useColors();
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityState={{ selected }}
       disabled={!onPress}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, tight && { minHeight: 60, paddingLeft: 16 }, pressed && { backgroundColor: c.sunk }]}
+      style={(state) => [
+        styles.row, tight && { minHeight: 60, paddingLeft: 16 },
+        selected !== undefined && { marginHorizontal: 8, paddingLeft: 16, paddingRight: 12, borderRadius: 22 },
+        selected ? { backgroundColor: c.selected } : (state.pressed || (onPress && isHovered(state))) && { backgroundColor: c.sunk },
+      ]}
     >
       {left}
       <View style={{ flex: 1, gap: 1 }}>
         <Text numberOfLines={1} weight={tight ? 500 : 600}>{title}</Text>
-        {subtitle ? <Text numberOfLines={1} size={15} weight={bold ? 500 : 400} color={subtitleColor ?? (bold ? c.text : c.muted)}>{subtitle}</Text> : null}
+        {subtitle ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            {subtitleLeft}
+            <Text numberOfLines={1} size={15} weight={bold ? 500 : 400} color={subtitleColor ?? (bold ? c.text : c.muted)} style={{ flexShrink: 1 }}>{subtitle}</Text>
+          </View>
+        ) : null}
       </View>
       {right}
     </Pressable>
@@ -188,6 +211,10 @@ const styles = StyleSheet.create({
   title: { flexDirection: 'row', alignItems: 'center', paddingLeft: 24, paddingRight: 12, minHeight: 48 },
   center: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   dot: { position: 'absolute', right: -1, bottom: -1, width: 16, height: 16, borderRadius: 8, borderWidth: 2.5 },
+  badge: {
+    position: 'absolute', left: 15, top: -6, minWidth: 20, height: 20, paddingHorizontal: 4, borderRadius: 10, borderWidth: 2,
+    alignItems: 'center', justifyContent: 'center',
+  },
   button: { minHeight: 54, borderRadius: 27, paddingHorizontal: 28, alignItems: 'center', justifyContent: 'center' },
   iconButton: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   search: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 20, marginTop: 14, marginBottom: 10, paddingHorizontal: 16, borderRadius: 23 },

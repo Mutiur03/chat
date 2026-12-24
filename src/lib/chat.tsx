@@ -5,16 +5,19 @@ import { AppState } from 'react-native';
 import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
 import { convex } from './backend';
+import type { Call } from './calls-context';
 import { readCache, writeCache } from './cache';
 import { pauseOutbox, resumeOutbox } from './outbox';
-import { useLive, useReady } from './session';
+import { useLive, useMe, useReady } from './session';
 
 export type ChatId = Id<'conversations'>;
 export type Conversation = FunctionReturnType<typeof api.conversations.mine>[number];
 export type Member = FunctionReturnType<typeof api.conversations.members>[number];
 export type Message = FunctionReturnType<typeof api.messages.list>['page'][number];
 
-const BEAT = 60_000;
+const BEAT = 20_000;
+/** Without a beat for this long, someone is offline. Leaves room for one lost beat. */
+const GONE = 2.25 * BEAT;
 
 type Value = { conversations: Conversation[] | null; online: Set<string>; lastSeen: Map<string, number> };
 const Context = createContext<Value>({ conversations: null, online: new Set(), lastSeen: new Map() });
@@ -31,40 +34,54 @@ function useSaved<T>(key: string, live: T | undefined): T | null {
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const ready = useReady();
-  const conversations = useSaved('conversations', useLive(api.conversations.mine, {}));
+  const me = useMe();
+  const live = useLive(api.conversations.mine, {});
+  const conversations = useSaved('conversations', live);
   const presence = useLive(api.users.presence, {});
   const [now, setNow] = useState(() => Date.now());
 
+  // Whatever others sent has now reached this phone. Runs again for each newer message.
+  // A server without delivery ticks sends no last_status, and has no markDelivered either.
+  const newest = Math.max(0, ...(live ?? []).filter((x) => x.last_status !== undefined && x.last_sender_id !== me).map((x) => x.last_message_at));
+  useEffect(() => {
+    if (ready && newest) convex.mutation(api.conversations.markDelivered, {}).catch(() => {});
+  }, [ready, newest]);
+
   useEffect(() => {
     if (!ready) return;
-    const beat = (online: boolean) => convex.mutation(api.users.seen, { online }).catch(() => {});
+    let ahead = 0; // how far the server's clock is ahead of ours
+    const tick = () => setNow(Date.now() + ahead);
+    const beat = async (online: boolean) => {
+      const sent = Date.now();
+      const server = await convex.mutation(api.users.seen, { online }).catch(() => null);
+      // A slow answer says little about the clock.
+      if (server && Date.now() - sent < 5000) ahead = server - Date.now();
+      tick();
+    };
     if (AppState.currentState !== 'background') beat(true);
+    const clock = setInterval(tick, 5000);
     const timer = setInterval(() => {
-      setNow(Date.now());
       if (AppState.currentState !== 'background') beat(true);
     }, BEAT);
     const appState = AppState.addEventListener('change', (state) => {
       if (state === 'inactive') return;
-      setNow(Date.now());
       beat(state === 'active');
     });
     resumeOutbox();
     return () => {
+      clearInterval(clock);
       clearInterval(timer);
       appState.remove();
       pauseOutbox();
     };
   }, [ready]);
 
-  const value = useMemo(
-    () => ({
-      conversations,
-      // An app that was killed never says goodbye, so two missed beats count as offline.
-      online: new Set(presence?.filter((p) => p.online && p.seen_at > now - 2.2 * BEAT).map((p) => p.user_id)),
-      lastSeen: new Map(presence?.map((p) => [p.user_id, p.seen_at])),
-    }),
-    [conversations, presence, now],
-  );
+  // An app that was closed or lost its connection never says goodbye. As text, so that the
+  // screens refresh only when someone comes or goes, and not on every tick.
+  const onlineIds = presence?.filter((p) => p.online && p.seen_at > now - GONE).map((p) => p.user_id).sort().join(' ') ?? '';
+  const online = useMemo(() => new Set(onlineIds.split(' ')), [onlineIds]);
+  const lastSeen = useMemo(() => new Map(presence?.map((p) => [p.user_id, p.seen_at])), [presence]);
+  const value = useMemo(() => ({ conversations, online, lastSeen }), [conversations, online, lastSeen]);
   return <Context value={value}>{children}</Context>;
 }
 
@@ -83,8 +100,14 @@ export function useMessages(conversation_id: ChatId) {
   const loadOlder = useCallback(() => {
     if (status === 'CanLoadMore') loadMore(PAGE);
   }, [status, loadMore]);
-  return { messages: loaded ? results : saved, loadOlder };
+  /** False when there are older messages than these. */
+  const complete = loaded ? status === 'Exhausted' : saved.length < PAGE;
+  return { messages: loaded ? results : saved, complete, loadOlder };
 }
+
+const NO_CALLS: Call[] = [];
+export const useCallHistory = (conversation_id: ChatId) =>
+  useSaved(`calls:${conversation_id}`, useLive(api.calls.history, { conversation_id })) ?? NO_CALLS;
 
 const NOBODY: Member[] = [];
 export const useMembers = (conversation_id: ChatId) =>

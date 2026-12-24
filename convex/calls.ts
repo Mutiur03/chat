@@ -18,6 +18,19 @@ async function liveCall(ctx: QueryCtx, conversation: Id<"conversations">) {
   return null;
 }
 
+const forApp = async (ctx: QueryCtx, c: Doc<"calls">) => ({
+  id: c._id,
+  conversation_id: c.conversation_id,
+  caller_id: c.caller_id,
+  caller_name: (await userByUid(ctx, c.caller_id))?.name ?? "Unknown",
+  video: c.video,
+  status: c.status,
+  ready: !!c.meeting_id,
+  created_at: c._creationTime,
+  answered_at: c.answered_at ?? null,
+  ended_at: c.ended_at ?? null,
+});
+
 /** My last 100 calls, newest first. The apps ring, stop and show history from this one live list. */
 export const mine = query({
   args: {},
@@ -26,20 +39,24 @@ export const mine = query({
     if (!uid) return [];
     const rows = await ctx.db.query("call_members").withIndex("by_user", (q) => q.eq("user_id", uid)).order("desc").take(100);
     const calls = await Promise.all(rows.map((r) => ctx.db.get(r.call_id)));
-    return Promise.all(
-      calls.filter((c) => c !== null).map(async (c) => ({
-        id: c._id,
-        conversation_id: c.conversation_id,
-        caller_id: c.caller_id,
-        caller_name: (await userByUid(ctx, c.caller_id))?.name ?? "Unknown",
-        video: c.video,
-        status: c.status,
-        ready: !!c.meeting_id,
-        created_at: c._creationTime,
-        answered_at: c.answered_at ?? null,
-        ended_at: c.ended_at ?? null,
-      })),
+    return Promise.all(calls.filter((c) => c !== null).map((c) => forApp(ctx, c)));
+  },
+});
+
+/** The finished calls of one chat, newest first, to show between its messages. */
+// ponytail: only the last 100. Page them like messages if chats get more calls than that.
+export const history = query({
+  args: { conversation_id: v.id("conversations") },
+  handler: async (ctx, { conversation_id }) => {
+    const uid = await viewer(ctx);
+    if (!uid || !(await membership(ctx, conversation_id, uid))) return [];
+    const calls = await Promise.all(
+      (["ended", "missed", "declined"] as const).map((status) =>
+        ctx.db.query("calls").withIndex("by_conversation_status", (q) => q.eq("conversation_id", conversation_id).eq("status", status)).order("desc").take(100),
+      ),
     );
+    const newest = calls.flat().sort((a, b) => b._creationTime - a._creationTime).slice(0, 100);
+    return Promise.all(newest.map((c) => forApp(ctx, c)));
   },
 });
 

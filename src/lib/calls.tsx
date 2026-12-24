@@ -1,57 +1,89 @@
 // Joins three things: our server (who is calling whom), the phone's own call system
 // (ringing, lock screen, audio route) and RealtimeKit (sound and picture).
+import type RealtimeKitClient from '@cloudflare/realtimekit';
 import { useRealtimeKitClient } from '@cloudflare/realtimekit-react-native';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
 import * as Native from 'expo-callkit-telecom';
 import { requestCameraPermissionsAsync } from 'expo-image-picker';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { NativeModules } from 'react-native';
 import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
-import { convex, errorText } from './backend';
-import { CallsContext, isOver, leaveOnServer, RING_MS, type Call, type CallInfo, type Calls, type Join, type StartCall } from './calls-context';
-import { useChats } from './chat';
+import { auth, convex, errorText } from './backend';
+import { CallsContext, isOver, leaveOnServer as leave, RING_MS, type Call, type CallInfo, type Calls, type Join, type StartCall } from './calls-context';
+import { useChats, type Conversation } from './chat';
 import { notice } from './dialogs';
 import { useLive, useMe } from './session';
 
 /** `nativeId` is the phone's id for the call; `callId` is our server's. */
-type Current = CallInfo & { nativeId: string };
+type Current = CallInfo & { nativeId: string; meeting?: RealtimeKitClient };
+
+// Android can close the app's window during a call (back button, swiped away) and open a new one
+// later. The call goes on in between, so what we know about it is kept here and not in a component.
+const currentRef: { current: Current | null } = { current: null };
+const conversationsRef: { current: Conversation[] | null } = { current: null };
+const rung = new Set<string>();
+const windows = new Set<() => void>();
+let starting = false;
+let phoneEvents: { remove: () => void }[] = [];
+
+const watch = (changed: () => void) => {
+  windows.add(changed);
+  return () => void windows.delete(changed);
+};
+const setCurrent = (next: Current | null) => {
+  currentRef.current = next;
+  windows.forEach((changed) => changed());
+};
+const update = (nativeId: string, change: Partial<Current>) => {
+  if (currentRef.current?.nativeId === nativeId) setCurrent({ ...currentRef.current, ...change });
+};
+const stopPhoneEvents = () => {
+  phoneEvents.forEach((s) => s.remove());
+  phoneEvents = [];
+};
+const leaveOnServer = (id: Id<'calls'>) => {
+  // Closing the window also signed the server connection out.
+  if (!windows.size) convex.setAuth(async () => (await auth.currentUser?.getIdToken()) ?? null);
+  return leave(id);
+};
+
+/** Drops sound and picture and forgets the call. Does not tell the server or the phone. */
+const cleanUp = () => {
+  const old = currentRef.current?.meeting;
+  setCurrent(null);
+  old?.leave().catch(() => {});
+  // RealtimeKit stops its own notification only while the window that started the call is open.
+  NativeModules.RTKHelper?.stopMeetingService?.();
+  if (!windows.size) stopPhoneEvents(); // the next window listens again, and gets what it missed
+};
+
+/** Makes room for a new call. True when there was a ringing call in this chat, which is now answered. */
+async function answeredInstead(conversationId: Id<'conversations'>) {
+  const session = await Native.getActiveCallSession();
+  if (!session) return false;
+  if (session.status === 'ringing') {
+    if (session.incomingCallEvent?.metadata?.conversationId !== conversationId) throw new Error('Answer or decline the incoming call first.');
+    await Native.answerCall(session.id);
+    return true;
+  }
+  // The phone still holds a call that this app no longer knows, for example after a reload.
+  await Native.reportCallEnded(session.id, 'failed');
+  return false;
+}
 
 export function CallProvider({ children }: { children: ReactNode }) {
   const me = useMe();
   const { conversations } = useChats();
-  const [meeting, initMeeting] = useRealtimeKitClient({
+  const [, initMeeting] = useRealtimeKitClient({
     resetOnLeave: true,
     keepAliveService: { enabled: true, title: 'Ongoing call', text: 'Tap to return to the call' },
   });
-  const [current, setCurrentState] = useState<Current | null>(null);
-  // Native events arrive outside React's render, so they read refs.
-  const currentRef = useRef<Current | null>(null);
-  const meetingRef = useRef<typeof meeting>(undefined);
-  const conversationsRef = useRef(conversations);
-  const rung = useRef(new Set<string>());
+  const current = useSyncExternalStore(watch, () => currentRef.current);
   useEffect(() => {
     conversationsRef.current = conversations;
   }, [conversations]);
-
-  const setCurrent = useCallback((next: Current | null) => {
-    currentRef.current = next;
-    setCurrentState(next);
-  }, []);
-  const update = useCallback(
-    (nativeId: string, change: Partial<Current>) => {
-      if (currentRef.current?.nativeId === nativeId) setCurrent({ ...currentRef.current, ...change });
-    },
-    [setCurrent],
-  );
-
-  /** Drops sound and picture and forgets the call. Does not tell the server or the phone. */
-  const cleanUp = useCallback(() => {
-    const old = meetingRef.current;
-    meetingRef.current = undefined;
-    setCurrent(null);
-    old?.leave().catch(() => {});
-  }, [setCurrent]);
 
   const connect = useCallback(
     async (nativeId: string, join: Join) => {
@@ -59,7 +91,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       const client = await initMeeting({ authToken: join.token, defaults: { audio: true, video: join.video } });
       if (!client) throw new Error('Could not connect the call');
       if (!stillWanted()) return void client.leave().catch(() => {});
-      meetingRef.current = client;
+      update(nativeId, { meeting: client });
 
       const connected = () => {
         const call = currentRef.current;
@@ -84,16 +116,19 @@ export function CallProvider({ children }: { children: ReactNode }) {
       if (currentRef.current?.muted) await client.self.disableAudio();
       if (client.participants.joined.size > 0) connected();
     },
-    [cleanUp, initMeeting, update],
+    [initMeeting],
   );
 
   const start = useCallback(
     async ({ conversationId, title, isGroup, video }: StartCall) => {
       if (currentRef.current) return router.navigate('/call');
+      if (starting) return;
+      starting = true;
       let nativeId: string | undefined;
       try {
         if (!(await requestRecordingPermissionsAsync()).granted) throw new Error('Allow microphone access in Settings to call.');
         if (video && !(await requestCameraPermissionsAsync()).granted) throw new Error('Allow camera access in Settings for video calls.');
+        if (await answeredInstead(conversationId)) return;
         nativeId = await Native.startOutgoingCall(
           { id: conversationId, displayName: title },
           { hasVideo: video, supportsHolding: false, supportsDTMF: false },
@@ -102,11 +137,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
           nativeId, callId: null, conversationId, title, isGroup, video,
           phase: 'connecting', connectedAt: null, muted: false, cameraOn: video, speaker: video,
         });
+        starting = false;
         router.navigate('/call');
         const join = await convex.action(api.calls.start, { conversation_id: conversationId, video });
         const now = currentRef.current as Current | null;
         if (now?.nativeId !== nativeId) return void leaveOnServer(join.call_id); // hung up already
-        rung.current.add(join.call_id);
+        rung.add(join.call_id);
         update(nativeId, { callId: join.call_id, phase: 'ringing' });
         await connect(nativeId, join);
       } catch (e) {
@@ -116,9 +152,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
         if (wasOurs) cleanUp();
         if (nativeId) Native.reportCallEnded(nativeId, 'failed').catch(() => {});
         if (!nativeId || wasOurs) notice('Call failed', errorText(e));
+      } finally {
+        if (!nativeId) starting = false; // otherwise a newer call may be starting by now
       }
     },
-    [cleanUp, connect, setCurrent, update],
+    [connect],
   );
 
   const answer = useCallback(
@@ -150,11 +188,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
         Native.failIncomingCallConnected(nativeId, requestId).catch(() => {});
       }
     },
-    [cleanUp, connect, setCurrent],
+    [connect],
   );
 
   useEffect(() => {
-    const subscriptions = [
+    stopPhoneEvents(); // those of an earlier window
+    phoneEvents = [
       Native.addCallAnsweredListener(({ id, requestId }) => void answer(id, requestId)),
       // The user hung up or declined, in our app or on the phone's own call screen.
       Native.addCallEndedListener(({ id, session }) => {
@@ -173,12 +212,14 @@ export function CallProvider({ children }: { children: ReactNode }) {
       Native.addSetMutedActionListener(({ id, isMuted }) => {
         if (currentRef.current?.nativeId !== id) return;
         update(id, { muted: isMuted });
-        const self = meetingRef.current?.self;
+        const self = currentRef.current.meeting?.self;
         (isMuted ? self?.disableAudio() : self?.enableAudio())?.catch(() => {});
       }),
     ];
-    return () => subscriptions.forEach((s) => s.remove());
-  }, [answer, cleanUp, update]);
+    return () => {
+      if (!currentRef.current) stopPhoneEvents();
+    };
+  }, [answer]);
 
   // Rings while the app is running, even with push not set up. When a push also arrives,
   // the phone's call system refuses the second ring.
@@ -186,8 +227,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
     (call: Call) => {
       const fresh = Date.now() - call.created_at < RING_MS;
       if (call.status !== 'ringing' || !call.ready || call.caller_id === me || !fresh) return;
-      if (rung.current.has(call.id) || currentRef.current) return;
-      rung.current.add(call.id);
+      if (rung.has(call.id) || currentRef.current) return;
+      rung.add(call.id);
       (async () => {
         const conversation = conversationsRef.current?.find((c) => c.id === call.conversation_id);
         const name = call.caller_name;
@@ -231,7 +272,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     const id = current?.nativeId;
     return {
       current,
-      meeting,
+      meeting: current?.meeting,
       start,
       hangUp: () => {
         if (id) Native.endCall(id).catch(cleanUp);
@@ -241,7 +282,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         if (id) Native.setMuted(id, !current.muted).catch(() => {});
       },
       toggleCamera: () => {
-        const self = meetingRef.current?.self;
+        const self = current?.meeting?.self;
         if (!id || !self) return;
         const on = !current.cameraOn;
         (async () => {
@@ -252,7 +293,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         })().catch((e) => notice('Camera', errorText(e)));
       },
       flipCamera: () => {
-        const self = meetingRef.current?.self;
+        const self = current?.meeting?.self;
         if (!self) return;
         (async () => {
           type Camera = { deviceId: string; facing?: string };
@@ -268,7 +309,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         update(id, { speaker: !current.speaker });
       },
     };
-  }, [cleanUp, current, meeting, start, update]);
+  }, [current, start]);
 
   return <CallsContext value={value}>{children}</CallsContext>;
 }

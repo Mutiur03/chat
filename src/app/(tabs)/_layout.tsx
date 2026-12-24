@@ -2,16 +2,18 @@ import { Tabs } from 'expo-router';
 import type { ComponentProps } from 'react';
 import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CallPill } from '@/components/call-bar';
 import { Icon, type IconName } from '@/components/icon';
-import { Text } from '@/components/ui';
+import { CountBadge, Text } from '@/components/ui';
 import { useChats } from '@/lib/chat';
-import { useColors } from '@/lib/theme';
+import { useColors, useWide } from '@/lib/theme';
 
 type BarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
 
 export default function TabsLayout() {
+  const wide = useWide();
   return (
-    <Tabs screenOptions={{ headerShown: false }} tabBar={(props) => <Bar {...props} />}>
+    <Tabs screenOptions={{ headerShown: false }} tabBar={(props) => (wide ? null : <Bar {...props} />)}>
       <Tabs.Screen name="index" options={{ title: 'Chats' }} />
       <Tabs.Screen name="calls" options={{ title: 'Calls' }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings' }} />
@@ -28,6 +30,7 @@ function Bar({ state, descriptors, emitter, navigateToTab }: BarProps) {
   const unread = conversations?.filter((x) => x.unread > 0).length ?? 0;
   return (
     <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: Math.max(bottom, 16), backgroundColor: c.bg }}>
+      <CallPill style={{ marginBottom: 8, width: '100%', maxWidth: 440, alignSelf: 'center' }} />
       <View
         accessibilityRole="tablist"
         style={{
@@ -56,16 +59,7 @@ function Bar({ state, descriptors, emitter, navigateToTab }: BarProps) {
             >
               <View>
                 <Icon name={ICONS[route.name]} color={on ? c.accent : c.muted} filled={on} />
-                {count ? (
-                  <View
-                    style={{
-                      position: 'absolute', left: 15, top: -6, minWidth: 20, height: 20, paddingHorizontal: 4, borderRadius: 10, borderWidth: 2,
-                      borderColor: on ? c.selected : c.card, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center',
-                    }}
-                  >
-                    <Text size={11} weight={600} color={c.onAccent} allowFontScaling={false} style={{ lineHeight: 14 }}>{count > 99 ? '99+' : count}</Text>
-                  </View>
-                ) : null}
+                <CountBadge count={count} ring={on ? c.selected : c.card} />
               </View>
               <Text size={13} weight={on ? 600 : 500} color={on ? c.accent : c.muted} style={{ lineHeight: 17 }}>{title}</Text>
             </Pressable>

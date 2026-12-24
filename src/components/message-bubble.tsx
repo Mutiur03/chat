@@ -1,46 +1,64 @@
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { Image } from 'expo-image';
 import { memo, useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '@/components/icon';
 import { Ruler } from '@/components/ticks';
 import { IconButton, Text } from '@/components/ui';
 import { errorText } from '@/lib/backend';
+import { callTitle, type Call } from '@/lib/calls-context';
 import type { Message } from '@/lib/chat';
 import { notice } from '@/lib/dialogs';
 import { clock, duration, fileSize } from '@/lib/format';
 import { openFile } from '@/lib/media';
 import type { Pending } from '@/lib/outbox';
-import { useColors } from '@/lib/theme';
+import { useColors, useWide } from '@/lib/theme';
 
 export type Item = { type: 'sent'; message: Message } | { type: 'pending'; message: Pending };
-type Status = 'pending' | 'failed' | 'sent' | 'read' | null;
+type Status = 'pending' | 'failed' | 'sent' | 'delivered' | 'seen' | null;
 
-const STATUS: Record<NonNullable<Status>, string> = { pending: 'Sending', failed: 'Not sent', sent: 'Sent', read: 'Read' };
+const STATUS: Record<NonNullable<Status>, string> = { pending: 'Sending', failed: 'Not sent', sent: 'Sent', delivered: 'Delivered', seen: 'Seen' };
+
+/** One tick: sent. Two: delivered. Two in colour: seen. */
+export function StatusTicks({ status }: { status: 'pending' | 'sent' | 'delivered' | 'seen' }) {
+  const c = useColors();
+  const name = status === 'pending' ? 'clock' : status === 'sent' ? 'check' : 'checks';
+  return (
+    <View accessible accessibilityLabel={STATUS[status]}>
+      <Icon name={name} size={status === 'pending' ? 14 : 18} width={2} color={status === 'seen' ? c.seen : c.muted} />
+    </View>
+  );
+}
+
+/** On a computer, people right-click a message instead of holding it. */
+const rightClick = (open: () => void) =>
+  Platform.OS === 'web' ? { onContextMenu: (e: { preventDefault: () => void }) => { e.preventDefault(); open(); } } : null;
 
 /** `last` closes a run of messages from one person: it gets the pointed corner, the time and the status. */
-export const MessageBubble = memo(function MessageBubble({ item, mine, sender, status, last, onLongPress }: {
-  item: Item; mine: boolean; sender: string | null; status: Status; last: boolean; onLongPress: (item: Item) => void;
+export const MessageBubble = memo(function MessageBubble({ item, mine, sender, status, last, onLongPress, onInfo }: {
+  item: Item; mine: boolean; sender: string | null; status: Status; last: boolean; onLongPress: (item: Item) => void; onInfo?: (id: string) => void;
 }) {
   const c = useColors();
+  const wide = useWide();
   const m = item.message;
   const deleted = item.type === 'sent' && !!item.message.deleted_at;
   const localUri = item.type === 'pending' ? item.message.file?.uri : undefined;
   const url = item.type === 'sent' ? item.message.media_url : null;
   const failed = item.type === 'pending' ? item.message.error : undefined;
   const photo = m.kind === 'image' && !deleted;
-  const label = status === 'pending' ? STATUS.pending : `${status && !deleted ? `${STATUS[status]} ` : ''}${clock(m.created_at)}`;
+  const ticks = status && status !== 'failed' && !deleted ? status : null;
 
   return (
     <View style={{ alignItems: mine ? 'flex-end' : 'flex-start', paddingHorizontal: 16, paddingVertical: 2 }}>
       {sender ? <Text size={13} color={c.muted} style={styles.meta}>{sender}</Text> : null}
       <Pressable
         onLongPress={() => onLongPress(item)}
+        {...rightClick(() => onLongPress(item))}
         onPress={failed ? () => onLongPress(item) : undefined}
         accessibilityHint="Hold for options"
         style={[
-          styles.bubble, { backgroundColor: mine ? c.mine : c.card }, photo && { paddingHorizontal: 0, paddingVertical: 0 },
+          styles.bubble, wide && { maxWidth: 520 }, { backgroundColor: mine ? c.mine : c.card }, photo && { paddingHorizontal: 0, paddingVertical: 0 },
           last && (mine ? { borderBottomRightRadius: 6 } : { borderBottomLeftRadius: 6 }),
         ]}
       >
@@ -55,7 +73,8 @@ export const MessageBubble = memo(function MessageBubble({ item, mine, sender, s
             mine={mine}
             url={url}
             name={(item.type === 'sent' ? item.message.media_name : item.message.file?.name) ?? 'File'}
-            mime={item.type === 'sent' ? item.message.media_mime : null}
+            localUri={localUri}
+            mime={(item.type === 'sent' ? item.message.media_mime : item.message.file?.mime) ?? null}
             size={item.type === 'sent' ? item.message.media_size : null}
           />
         ) : (
@@ -63,10 +82,50 @@ export const MessageBubble = memo(function MessageBubble({ item, mine, sender, s
         )}
       </Pressable>
       {failed ? <Text size={13} color={c.danger} style={styles.meta}>Not sent. {failed} Tap for options.</Text>
-        : last ? <Text size={13} color={c.muted} style={styles.meta}>{label}</Text> : null}
+        : last ? (
+          <Pressable
+            accessibilityRole={ticks && onInfo ? 'button' : undefined} accessibilityLabel={`${ticks ? `${STATUS[ticks]}, ` : ''}${clock(m.created_at)}`}
+            disabled={!ticks || ticks === 'pending' || !onInfo} hitSlop={8} onPress={() => onInfo?.(m.id)}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, paddingVertical: 2 }}
+          >
+            <Text size={13} color={c.muted} style={{ fontVariant: ['tabular-nums'] }}>{clock(m.created_at)}</Text>
+            {ticks ? <StatusTicks status={ticks} /> : null}
+          </Pressable>
+        ) : null}
     </View>
   );
 });
+
+/** A finished call, between the messages. Tapping it offers to call again. */
+export function CallBubble({ call, mine, sender, onPress }: { call: Call; mine: boolean; sender: string | null; onPress?: () => void }) {
+  const c = useColors();
+  const missed = !mine && call.status === 'missed';
+  const title = callTitle(call, mine);
+  const detail = call.status === 'declined' ? 'Declined'
+    : call.status === 'missed' ? (mine ? 'No answer' : onPress ? 'Tap to call back' : 'Not answered')
+    : duration((call.ended_at ?? 0) - (call.answered_at ?? call.ended_at ?? 0));
+  return (
+    <View style={{ alignItems: mine ? 'flex-end' : 'flex-start', paddingHorizontal: 16, paddingVertical: 2 }}>
+      {sender ? <Text size={13} color={c.muted} style={styles.meta}>{sender}</Text> : null}
+      <Pressable
+        accessibilityRole="button" accessibilityLabel={`${title}, ${detail}, ${clock(call.created_at)}`} disabled={!onPress} onPress={onPress}
+        style={({ pressed }) => [
+          styles.bubble, mine ? { borderBottomRightRadius: 6 } : { borderBottomLeftRadius: 6 },
+          { backgroundColor: mine ? c.mine : c.card, flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 10, paddingRight: 20, opacity: pressed ? 0.8 : 1 },
+        ]}
+      >
+        <View style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: mine ? 'rgba(255,255,255,0.13)' : c.sunk }}>
+          <Icon name={call.video ? 'video' : 'phone'} size={22} color={missed ? c.danger : mine ? c.onMine : c.accent} />
+        </View>
+        <View style={{ flexShrink: 1 }}>
+          <Text size={16} weight={500} color={mine ? c.onMine : c.text}>{title}</Text>
+          <Text size={14} color={mine ? c.onMineMuted : c.muted} style={{ fontVariant: ['tabular-nums'] }}>{detail}</Text>
+        </View>
+      </Pressable>
+      <Text size={13} color={c.muted} style={styles.meta}>{clock(call.created_at)}</Text>
+    </View>
+  );
+}
 
 function ImageBody({ url, localUri }: { url: string | null; localUri?: string }) {
   const c = useColors();
@@ -133,10 +192,14 @@ function VoiceBody({ mine, url, localUri, ms }: { mine: boolean; url: string | n
   );
 }
 
-function FileBody({ mine, url, name, mime, size }: { mine: boolean; url: string | null; name: string; mime: string | null; size: number | null }) {
+function FileBody({ mine, url, localUri, name, mime, size }: { mine: boolean; url: string | null; localUri?: string; name: string; mime: string | null; size: number | null }) {
   const c = useColors();
   const [busy, setBusy] = useState(false);
   const tint = mine ? c.onMine : c.accent;
+  const dot = name.lastIndexOf('.');
+  const ending = dot > 0 && name.length - dot <= 6 ? name.slice(dot + 1).toUpperCase() : '';
+  const picture = mime?.startsWith('image/') ? (localUri ?? url) : null;
+  const detail = [ending || 'File', fileSize(size)].filter(Boolean).join(' · ');
   return (
     <Pressable
       accessibilityRole="button"
@@ -152,14 +215,15 @@ function FileBody({ mine, url, name, mime, size }: { mine: boolean; url: string 
           setBusy(false);
         }
       }}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginLeft: -6 }}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginLeft: -6, minWidth: 200 }}
     >
-      <View style={{ width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: mine ? 'rgba(255,255,255,0.13)' : c.sunk }}>
-        {busy ? <ActivityIndicator color={tint} /> : <Icon name="file" size={22} color={tint} />}
+      <View style={{ width: 48, height: 48, borderRadius: 14, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: mine ? 'rgba(255,255,255,0.13)' : c.sunk }}>
+        {picture ? <Image source={{ uri: picture }} style={StyleSheet.absoluteFill} contentFit="cover" transition={120} /> : null}
+        {busy ? <ActivityIndicator color={tint} /> : picture ? null : <Icon name="file" size={24} color={tint} />}
       </View>
       <View style={{ flexShrink: 1 }}>
-        <Text numberOfLines={2} size={16} weight={500} color={mine ? c.onMine : c.text}>{name}</Text>
-        {size ? <Text size={14} color={mine ? c.onMineMuted : c.muted}>{fileSize(size)}</Text> : null}
+        <Text numberOfLines={1} ellipsizeMode="middle" size={16} weight={500} color={mine ? c.onMine : c.text}>{name}</Text>
+        <Text size={14} color={mine ? c.onMineMuted : c.muted}>{detail}</Text>
       </View>
     </Pressable>
   );

@@ -57,6 +57,40 @@ test("DM: one per pair, private to its two members, retry does not duplicate", a
   assert.equal((await row()).last_deleted, true);
 });
 
+test("ticks: sent, delivered, seen, with the time of each", async () => {
+  const conversation_id = await ann.m(api.conversations.createGroup, { title: "Ticks", user_ids: [bob.id, cat.id] });
+  const msg = text(conversation_id, "tick");
+  await ann.m(api.messages.send, msg);
+  const status = async () => (await ann.q(api.conversations.mine)).find((c) => c.id === conversation_id).last_status;
+  const of = async (u) => (await ann.q(api.messages.receipts, { id: msg.id })).people.find((p) => p.user_id === u.id);
+  assert.equal(await status(), "sent");
+  await bob.m(api.conversations.markDelivered);
+  assert.equal(await status(), "sent", "not everyone has it yet");
+  await cat.m(api.conversations.markRead, { conversation_id });
+  assert.equal(await status(), "delivered");
+  const b = await of(bob), c = await of(cat);
+  assert.ok(b.delivered && b.delivered_at && !b.seen && b.seen_at === null);
+  assert.ok(c.seen && c.seen_at && c.delivered_at === c.seen_at);
+
+  await bob.m(api.messages.send, text(conversation_id, "answer")); // answering counts as seeing
+  const later = await of(bob);
+  assert.ok(later.seen && later.seen_at >= b.delivered_at && later.delivered_at === b.delivered_at);
+  await bob.m(api.messages.send, text(conversation_id, "more"));
+  assert.equal((await of(bob)).seen_at, later.seen_at, "the first time stays");
+  assert.equal(await bob.q(api.messages.receipts, { id: msg.id }), null, "only the sender can look");
+});
+
+test("online: reading and writing count, and leaving is noted", async () => {
+  const conversation_id = await dm(ann, bob);
+  const online = async (u) => (await cat.q(api.users.presence)).find((p) => p.user_id === u.id)?.online;
+  for (const u of [ann, bob]) assert.ok(Math.abs((await u.m(api.users.seen, { online: false })) - Date.now()) < 120_000);
+  assert.deepEqual([await online(ann), await online(bob)], [false, false]);
+  await ann.m(api.messages.send, text(conversation_id, "here"));
+  assert.deepEqual([await online(ann), await online(bob)], [true, false]);
+  await bob.m(api.conversations.markRead, { conversation_id });
+  assert.equal(await online(bob), true);
+});
+
 test("signed-out callers get nothing, and server-only functions are closed", async () => {
   const anon = new ConvexHttpClient(url, { logger: false });
   for (const fn of [api.users.list, api.conversations.mine, api.calls.mine, api.users.presence]) assert.deepEqual(await anon.query(fn, {}), []);
@@ -137,6 +171,12 @@ test("DM call: start, answer, hang up; then decline and cancel", async () => {
   await leave(ann, d.call_id);
   assert.equal(await status(d.call_id), "missed");
   await refused(bob.a(api.calls.join, { call_id: d.call_id }), /ended/);
+
+  const history = await bob.q(api.calls.history, { conversation_id });
+  assert.deepEqual(history.map((x) => [x.id, x.status]), [[d.call_id, "missed"], [c.call_id, "declined"], [a.call_id, "ended"]]);
+  assert.deepEqual(await cat.q(api.calls.history, { conversation_id }), [], "not a member");
+  const chat = (await bob.q(api.conversations.mine)).find((x) => x.id === conversation_id);
+  assert.deepEqual(chat.last_call, { caller_id: ann.id, video: true, status: "missed" });
 });
 
 test("group call runs until the last person leaves", async () => {

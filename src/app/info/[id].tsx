@@ -56,7 +56,7 @@ export default function Info() {
           selected={adding} exclude={members.map((m) => m.user_id)}
           onToggle={(x) => setAdding(adding.includes(x) ? adding.filter((y) => y !== x) : [...adding, x])}
         />
-        <View style={{ paddingHorizontal: 24, paddingTop: 16, paddingBottom: insets.bottom + 8, gap: 4, borderTopWidth: 1, borderColor: c.line }}>
+        <View style={{ paddingHorizontal: 24, paddingTop: 16, paddingBottom: insets.bottom + 8, gap: 4, borderTopWidth: 1, borderColor: c.line, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
           <ErrorText>{error}</ErrorText>
           <Button title="Add" busy={busy} disabled={!adding.length} onPress={() => run(() => convex.mutation(api.conversations.addMembers, { conversation_id: id, user_ids: adding }), () => setAdding(null))} />
           <Button kind="plain" title="Cancel" onPress={() => setAdding(null)} />

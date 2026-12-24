@@ -7,6 +7,7 @@ import { StatusBar } from 'expo-status-bar';
 import type { ReactNode } from 'react';
 import { ActivityIndicator, useColorScheme, View } from 'react-native';
 import { CallBar } from '@/components/call-bar';
+import { Shell } from '@/components/shell';
 import { Sheet } from '@/components/sheet';
 import { CallProvider } from '@/lib/calls';
 import { ChatProvider } from '@/lib/chat';
@@ -47,6 +48,7 @@ function Root() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="chat/[id]" />
         <Stack.Screen name="info/[id]" options={{ title: 'Details', headerTitle: '' }} />
+        <Stack.Screen name="message/[id]" options={{ title: 'Message info', headerTitle: '' }} />
         <Stack.Screen name="new" options={{ title: 'New chat', headerTitle: '', presentation: 'modal' }} />
         <Stack.Screen name="call" options={{ headerShown: false, presentation: 'fullScreenModal', gestureEnabled: false }} />
       </Stack.Protected>
@@ -69,7 +71,7 @@ function SignedIn({ children }: { children: ReactNode }) {
     <ChatProvider>
       <CallProvider>
         <CallBar />
-        {children}
+        <Shell>{children}</Shell>
         <Sheet />
       </CallProvider>
     </ChatProvider>

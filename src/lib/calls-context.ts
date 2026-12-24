@@ -35,6 +35,11 @@ export type Call = FunctionReturnType<typeof api.calls.mine>[number];
 export type Join = FunctionReturnType<typeof api.calls.start>;
 export const RING_MS = 45_000; // same as the timeouts in app.config.ts
 export const isOver = (call: Call) => call.status !== 'ringing' && call.status !== 'active';
+/** What a call is called in a chat. `mine` means I was the one calling. */
+export const callTitle = (call: Pick<Call, 'video' | 'status'>, mine: boolean) => {
+  const name = call.video ? 'video call' : 'voice call';
+  return !mine && call.status === 'missed' ? `Missed ${name}` : name[0].toUpperCase() + name.slice(1);
+};
 export const leaveOnServer = (call_id: Id<'calls'>) =>
   convex.mutation(api.calls.leave, { call_id }).catch((e) => console.warn('Leaving call failed', e));
 

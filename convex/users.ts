@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, internalMutation, mutation, query } from "./_generated/server";
-import { avatarUrl, claimFile, cleanText, dropMember, refuse, requireUser, userByUid, viewer } from "./lib";
+import { avatarUrl, claimFile, cleanText, dropMember, refuse, requireUser, setOnline, userByUid, viewer } from "./lib";
 import { googleToken, serviceAccount } from "./google";
 
 /** Called after every sign-in. Creates the profile the first time. */
@@ -55,13 +55,12 @@ export const seen = mutation({
   args: { online: v.boolean() },
   handler: async (ctx, { online }) => {
     const user_id = await requireUser(ctx);
-    const row = await ctx.db.query("presence").withIndex("by_user", (q) => q.eq("user_id", user_id)).unique();
-    if (row) await ctx.db.patch(row._id, { online, seen_at: Date.now() });
-    else await ctx.db.insert("presence", { user_id, online, seen_at: Date.now() });
+    await setOnline(ctx, user_id, online);
+    return Date.now(); // phones have wrong clocks, so they compare `seen_at` with ours
   },
 });
 
-// ponytail: each minute-beat refreshes this for everyone who is online. Fine for tens of people;
+// ponytail: each beat (every 20 seconds) refreshes this for everyone who is online. Fine for tens of people;
 // past that, ask only about the people on screen.
 export const presence = query({
   args: {},
@@ -145,7 +144,7 @@ export const purge = internalMutation({
     const user = await userByUid(ctx, uid);
     if (user?.avatar_key) await ctx.storage.delete(user.avatar_key);
     if (user) await ctx.db.delete(user._id);
-    for (const table of ["presence", "devices", "typing", "call_members"] as const) {
+    for (const table of ["presence", "devices", "typing", "call_members", "receipts"] as const) {
       const rows = await ctx.db.query(table).withIndex("by_user", (q) => q.eq("user_id", uid)).collect();
       for (const row of rows) await ctx.db.delete(row._id);
     }
