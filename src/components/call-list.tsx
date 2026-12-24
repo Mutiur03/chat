@@ -40,7 +40,7 @@ export function CallList() {
             const isGroup = chat?.kind === 'group';
             return (
               <Row
-                left={<Avatar name={title} image={chat?.avatar_url} group={isGroup} />}
+                left={<Avatar name={title} image={chat?.avatar_key} group={isGroup} />}
                 title={title}
                 subtitle={describe(item, mine)}
                 subtitleColor={missed ? c.danger : undefined}

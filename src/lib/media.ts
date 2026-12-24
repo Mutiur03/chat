@@ -1,11 +1,12 @@
 import * as DocumentPicker from 'expo-document-picker';
-import { Directory, File, Paths, UploadType } from 'expo-file-system';
+import { File, UploadType } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
 import { convex, PermanentError } from './backend';
+import { fetchFile } from './files';
 
 export type LocalFile = { uri: string; name: string; mime: string; durationMs?: number };
 
@@ -54,12 +55,11 @@ export async function upload(file: LocalFile, conversation_id?: Id<'conversation
   return JSON.parse(body).storageId as Id<'_storage'>;
 }
 
-/** Downloads a chat file and hands it to the system's open/share sheet. */
-export async function openFile(url: string, name: string, mime?: string | null) {
-  if (Platform.OS === 'web') return void window.open(url, '_blank');
-  const folder = new Directory(Paths.cache, 'files', url.split('/').pop()!);
-  if (!folder.exists) folder.create({ intermediates: true });
-  const target = new File(folder, name.replace(/[\\/:*?"<>|]/g, '_'));
-  if (!target.exists) await File.downloadFileAsync(url, target, { idempotent: true });
-  await Sharing.shareAsync(target.uri, { mimeType: mime ?? undefined });
+/** Hands a chat file to the system's open/share sheet, or to the browser's downloads. */
+export async function openFile(key: string, name: string, mime?: string | null) {
+  const uri = await fetchFile(key, name);
+  if (Platform.OS !== 'web') return Sharing.shareAsync(uri, { mimeType: mime ?? undefined });
+  // Never opened in a tab: a web page someone sent would then run as part of this app.
+  const link = Object.assign(document.createElement('a'), { href: uri, download: name });
+  link.click();
 }

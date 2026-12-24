@@ -28,7 +28,7 @@ export default function Chat() {
 type Line = Item | { type: 'call'; call: Call; message: { id: string; sender_id: string; created_at: number } };
 const RUN_MS = 5 * 60_000;
 
-const openInfo = (id: string) => router.push(`/message/${id}`);
+const openInfo = (id: string) => router.push({ pathname: '/message/[id]', params: { id } });
 
 function useAppActive() {
   const [active, setActive] = useState(AppState.currentState !== 'background');
@@ -143,7 +143,7 @@ function ChatScreen({ id }: { id: ChatId }) {
           headerTitle: () => (
             <Pressable accessibilityRole="button" accessibilityLabel={`${title}, ${subtitle}. Open details`} onPress={() => router.push(`/info/${id}`)}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 11, maxWidth: wide ? 420 : 220, minHeight: 44 }}>
-              <Avatar name={title} image={conversation?.avatar_url} size={40} group={isGroup} />
+              <Avatar name={title} image={conversation?.avatar_key} size={40} group={isGroup} />
               <View style={{ flexShrink: 1 }}>
                 <Text numberOfLines={1} weight={600} style={{ lineHeight: 22 }}>{title}</Text>
                 {subtitle ? <Text numberOfLines={1} size={14} color={typingNames.length || subtitle === 'online' ? c.accent : c.muted} style={{ lineHeight: 18 }}>{subtitle}</Text> : null}

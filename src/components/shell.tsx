@@ -66,7 +66,7 @@ function Side({ path }: { path: string }) {
           })}
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel="Your profile" onPress={() => goTo('/settings')}>
-          <Avatar name={me?.name ?? '?'} image={me?.avatar_url} size={44} />
+          <Avatar name={me?.name ?? '?'} image={me?.avatar_key} size={44} />
         </Pressable>
       </View>
       {active === '/settings' ? null : (

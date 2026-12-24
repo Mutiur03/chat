@@ -46,9 +46,6 @@ export async function receive(ctx: MutationCtx, my: Doc<"members">, kind: "deliv
   if (kind === "seen") await setOnline(ctx, user_id, true); // nobody reads while offline
 }
 
-export const avatarUrl = async (ctx: QueryCtx, user: Doc<"users"> | null) =>
-  user?.avatar_key ? await ctx.storage.getUrl(user.avatar_key) : null;
-
 const blocks = (ctx: QueryCtx, a: string, b: string) =>
   ctx.db.query("blocks").withIndex("by_pair", (q) => q.eq("blocker_id", a).eq("blocked_id", b)).unique();
 

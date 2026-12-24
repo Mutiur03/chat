@@ -5,6 +5,7 @@ import { Action, Avatar, Button, Card, ErrorText, Field, TabTitle, Text } from '
 import { auth, convex, errorText } from '@/lib/backend';
 import { useCalls } from '@/lib/calls-context';
 import { clearCache } from '@/lib/cache';
+import { clearFiles } from '@/lib/files';
 import { confirm } from '@/lib/dialogs';
 import { pickImage, upload } from '@/lib/media';
 import { clearOutbox } from '@/lib/outbox';
@@ -39,6 +40,7 @@ export default function Settings() {
     clearOutbox();
     await signOut(auth);
     clearCache();
+    clearFiles();
   };
 
   return (
@@ -60,7 +62,7 @@ export default function Settings() {
           })
         }
       >
-        <Avatar name={profile?.name ?? '?'} image={profile?.avatar_url} size={84} />
+        <Avatar name={profile?.name ?? '?'} image={profile?.avatar_key} size={84} />
         <View style={{ flex: 1 }}>
           <Text numberOfLines={1} size={22} weight={500} style={{ letterSpacing: -0.4 }}>{profile?.name ?? ''}</Text>
           <Text numberOfLines={1} size={15} color={c.muted}>{user?.email}</Text>

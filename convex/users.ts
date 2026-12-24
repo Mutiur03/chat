@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, internalMutation, mutation, query } from "./_generated/server";
-import { avatarUrl, claimFile, cleanText, dropMember, refuse, requireUser, setOnline, userByUid, viewer } from "./lib";
+import { claimFile, cleanText, dropMember, refuse, requireUser, setOnline, userByUid, viewer } from "./lib";
 import { googleToken, serviceAccount } from "./google";
 
 /** Called after every sign-in. Creates the profile the first time. */
@@ -20,7 +20,7 @@ export const me = query({
   handler: async (ctx) => {
     const uid = await viewer(ctx);
     const user = uid ? await userByUid(ctx, uid) : null;
-    return user && { id: user.uid, name: user.name, avatar_url: await avatarUrl(ctx, user) };
+    return user && { id: user.uid, name: user.name, avatar_key: user.avatar_key ?? null };
   },
 });
 
@@ -33,7 +33,7 @@ export const list = query({
     if (!uid) return [];
     const users = (await ctx.db.query("users").take(1000)).filter((u) => u.uid !== uid);
     users.sort((a, b) => a.name.localeCompare(b.name));
-    return Promise.all(users.map(async (u) => ({ id: u.uid, name: u.name, avatar_url: await avatarUrl(ctx, u) })));
+    return users.map((u) => ({ id: u.uid, name: u.name, avatar_key: u.avatar_key ?? null }));
   },
 });
 

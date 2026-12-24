@@ -12,6 +12,7 @@ import type { Message } from '@/lib/chat';
 import { notice } from '@/lib/dialogs';
 import { clock, duration, fileSize } from '@/lib/format';
 import { openFile } from '@/lib/media';
+import { fetchFile, useFile } from '@/lib/files';
 import type { Pending } from '@/lib/outbox';
 import { useColors, useWide } from '@/lib/theme';
 
@@ -44,7 +45,7 @@ export const MessageBubble = memo(function MessageBubble({ item, mine, sender, s
   const m = item.message;
   const deleted = item.type === 'sent' && !!item.message.deleted_at;
   const localUri = item.type === 'pending' ? item.message.file?.uri : undefined;
-  const url = item.type === 'sent' ? item.message.media_url : null;
+  const file = item.type === 'sent' ? item.message.media_key : null;
   const failed = item.type === 'pending' ? item.message.error : undefined;
   const photo = m.kind === 'image' && !deleted;
   const ticks = status && status !== 'failed' && !deleted ? status : null;
@@ -65,13 +66,13 @@ export const MessageBubble = memo(function MessageBubble({ item, mine, sender, s
         {deleted ? (
           <Text color={mine ? c.onMineMuted : c.muted}>Message deleted</Text>
         ) : photo ? (
-          <ImageBody url={url} localUri={localUri} />
+          <ImageBody file={file} localUri={localUri} />
         ) : m.kind === 'voice' ? (
-          <VoiceBody mine={mine} url={url} localUri={localUri} ms={(item.type === 'sent' ? item.message.media_duration_ms : item.message.file?.durationMs) ?? 0} />
+          <VoiceBody mine={mine} file={file} localUri={localUri} ms={(item.type === 'sent' ? item.message.media_duration_ms : item.message.file?.durationMs) ?? 0} />
         ) : m.kind === 'file' ? (
           <FileBody
             mine={mine}
-            url={url}
+            file={file}
             name={(item.type === 'sent' ? item.message.media_name : item.message.file?.name) ?? 'File'}
             localUri={localUri}
             mime={(item.type === 'sent' ? item.message.media_mime : item.message.file?.mime) ?? null}
@@ -127,11 +128,12 @@ export function CallBubble({ call, mine, sender, onPress }: { call: Call; mine: 
   );
 }
 
-function ImageBody({ url, localUri }: { url: string | null; localUri?: string }) {
+function ImageBody({ file, localUri }: { file: string | null; localUri?: string }) {
   const c = useColors();
   const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
-  const uri = localUri ?? url;
+  const copy = useFile(localUri ? null : file);
+  const uri = localUri ?? copy;
   const source = uri ? { uri } : null;
   return (
     <>
@@ -152,7 +154,7 @@ function ImageBody({ url, localUri }: { url: string | null; localUri?: string })
   );
 }
 
-function VoiceBody({ mine, url, localUri, ms }: { mine: boolean; url: string | null; localUri?: string; ms: number }) {
+function VoiceBody({ mine, file, localUri, ms }: { mine: boolean; file: string | null; localUri?: string; ms: number }) {
   const c = useColors();
   const player = useAudioPlayer(null);
   const status = useAudioPlayerStatus(player);
@@ -166,11 +168,11 @@ function VoiceBody({ mine, url, localUri, ms }: { mine: boolean; url: string | n
     player.seekTo(0);
   }, [status.didJustFinish, player]);
 
-  function toggle() {
+  async function toggle() {
     try {
       if (status.playing) return player.pause();
       if (!loaded) {
-        player.replace({ uri: localUri ?? url! });
+        player.replace({ uri: localUri ?? (await fetchFile(file!, Platform.OS === 'web' ? 'voice.webm' : 'voice.m4a')) });
         setLoaded(true);
       }
       player.play();
@@ -192,23 +194,25 @@ function VoiceBody({ mine, url, localUri, ms }: { mine: boolean; url: string | n
   );
 }
 
-function FileBody({ mine, url, localUri, name, mime, size }: { mine: boolean; url: string | null; localUri?: string; name: string; mime: string | null; size: number | null }) {
+function FileBody({ mine, file, localUri, name, mime, size }: { mine: boolean; file: string | null; localUri?: string; name: string; mime: string | null; size: number | null }) {
   const c = useColors();
   const [busy, setBusy] = useState(false);
   const tint = mine ? c.onMine : c.accent;
   const dot = name.lastIndexOf('.');
   const ending = dot > 0 && name.length - dot <= 6 ? name.slice(dot + 1).toUpperCase() : '';
-  const picture = mime?.startsWith('image/') ? (localUri ?? url) : null;
+  const isPicture = !!mime?.startsWith('image/');
+  const copy = useFile(isPicture && !localUri ? file : null, name);
+  const picture = isPicture ? (localUri ?? copy) : null;
   const detail = [ending || 'File', fileSize(size)].filter(Boolean).join(' · ');
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Open ${name}`}
-      disabled={!url || busy}
+      disabled={!file || busy}
       onPress={async () => {
         setBusy(true);
         try {
-          await openFile(url!, name, mime);
+          await openFile(file!, name, mime);
         } catch (e) {
           notice('Could not open file', errorText(e));
         } finally {

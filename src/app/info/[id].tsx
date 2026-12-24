@@ -71,7 +71,7 @@ export default function Info() {
     <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ gap: 14, paddingBottom: insets.bottom + 24, width: '100%', maxWidth: 520, alignSelf: 'center' }} keyboardShouldPersistTaps="handled">
       <Stack.Screen options={{ title: 'Details' }} />
       <View style={{ alignItems: 'center', paddingHorizontal: 24, paddingBottom: 10 }}>
-        <Avatar name={conversation.title} image={conversation.avatar_url} size={104} group={isGroup} />
+        <Avatar name={conversation.title} image={conversation.avatar_key} size={104} group={isGroup} />
         <Text accessibilityRole="header" size={28} weight={500} style={{ textAlign: 'center', marginTop: 16, lineHeight: 36, letterSpacing: -0.7 }}>{conversation.title}</Text>
         {subtitle ? <Text size={16} color={c.muted}>{subtitle}</Text> : null}
       </View>
@@ -109,7 +109,7 @@ export default function Info() {
           {members.map((m) => (
             <Row
               key={m.user_id}
-              left={<Avatar name={m.name} image={m.avatar_url} size={40} online={online.has(m.user_id)} />}
+              left={<Avatar name={m.name} image={m.avatar_key} size={40} online={online.has(m.user_id)} />}
               title={m.user_id === me ? `${m.name} (you)` : m.name}
               tight
               right={m.role === 'admin' ? <Text size={15} color={c.muted}>Admin</Text> : null}

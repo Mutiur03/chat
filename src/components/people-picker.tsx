@@ -38,7 +38,7 @@ export function PeoplePicker({ selected, onToggle, exclude = [], header }: {
         const on = selected.includes(item.id);
         return (
           <Row
-            left={<Avatar name={item.name} image={item.avatar_url} online={online.has(item.id)} />}
+            left={<Avatar name={item.name} image={item.avatar_key} online={online.has(item.id)} />}
             title={item.name}
             onPress={() => onToggle(item.id)}
             right={

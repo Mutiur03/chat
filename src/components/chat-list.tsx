@@ -55,7 +55,7 @@ export function ChatList() {
           }
           renderItem={({ item }) => (
             <Row
-              left={<Avatar name={item.title} image={item.avatar_url} group={item.kind === 'group'} online={!!item.other_id && online.has(item.other_id)} />}
+              left={<Avatar name={item.title} image={item.avatar_key} group={item.kind === 'group'} online={!!item.other_id && online.has(item.other_id)} />}
               title={item.title}
               bold={item.unread > 0}
               subtitleLeft={item.last_status && !item.last_call ? <StatusTicks status={item.last_status} /> : null}

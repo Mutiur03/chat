@@ -1,8 +1,8 @@
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { mutation, query } from "./_generated/server";
-import { avatarUrl, claimFile, cleanText, deliveredUpTo, devicesOf, dmBlocked, membership, membersOf, receive, refuse, requireUser, setOnline, userByUid, viewer } from "./lib";
+import { internalQuery, mutation, query } from "./_generated/server";
+import { claimFile, cleanText, deliveredUpTo, devicesOf, dmBlocked, membership, membersOf, receive, refuse, requireUser, setOnline, userByUid, viewer } from "./lib";
 
 /** Newest first. */
 export const list = query({
@@ -15,21 +15,19 @@ export const list = query({
       .withIndex("by_conversation", (q) => q.eq("conversation_id", conversation_id))
       .order("desc")
       .paginate(paginationOpts);
-    const page = await Promise.all(
-      result.page.map(async (m) => ({
-        id: m.client_id,
-        sender_id: m.sender_id,
-        kind: m.kind,
-        body: m.body ?? null,
-        media_url: m.media_key ? await ctx.storage.getUrl(m.media_key) : null,
-        media_name: m.media_name ?? null,
-        media_mime: m.media_mime ?? null,
-        media_size: m.media_size ?? null,
-        media_duration_ms: m.media_duration_ms ?? null,
-        created_at: m._creationTime,
-        deleted_at: m.deleted_at ?? null,
-      })),
-    );
+    const page = result.page.map((m) => ({
+      id: m.client_id,
+      sender_id: m.sender_id,
+      kind: m.kind,
+      body: m.body ?? null,
+      media_key: m.media_key ?? null,
+      media_name: m.media_name ?? null,
+      media_mime: m.media_mime ?? null,
+      media_size: m.media_size ?? null,
+      media_duration_ms: m.media_duration_ms ?? null,
+      created_at: m._creationTime,
+      deleted_at: m.deleted_at ?? null,
+    }));
     return { ...result, page };
   },
 });
@@ -53,13 +51,27 @@ export const receipts = query({
         const user = await userByUid(ctx, x.user_id);
         const seen_at = await first("seen");
         return {
-          user_id: x.user_id, name: user?.name ?? "Deleted account", avatar_url: await avatarUrl(ctx, user),
+          user_id: x.user_id, name: user?.name ?? "Deleted account", avatar_key: user?.avatar_key ?? null,
           // The times are null for messages from before they were recorded.
           seen: x.last_read_at >= sent_at, seen_at,
           delivered: deliveredUpTo(x) >= sent_at, delivered_at: (await first("delivered")) ?? seen_at,
         };
       })),
     };
+  },
+});
+
+/** The file, when the caller may read it: from a chat they are in now, or a profile photo. */
+export const readableFile = internalQuery({
+  args: { key: v.string() },
+  handler: async (ctx, args) => {
+    const uid = await viewer(ctx);
+    const key = ctx.db.system.normalizeId("_storage", args.key);
+    if (!uid || !key) return null;
+    const m = await ctx.db.query("messages").withIndex("by_media", (q) => q.eq("media_key", key)).first();
+    if (m) return (await membership(ctx, m.conversation_id, uid)) ? key : null;
+    // Everyone signed in sees everyone's name and photo, see users.list.
+    return (await ctx.db.query("users").withIndex("by_avatar", (q) => q.eq("avatar_key", key)).first()) ? key : null;
   },
 });
 

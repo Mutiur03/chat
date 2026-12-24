@@ -6,6 +6,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, type IconName } from '@/components/icon';
 import { Ring } from '@/components/ticks';
+import { useFile } from '@/lib/files';
 import { call, font, useColors } from '@/lib/theme';
 
 export type { IconName };
@@ -37,9 +38,10 @@ export function TabTitle(props: { children: string; right?: ReactNode }) {
 }
 
 export function Avatar({ name, image, size = 52, group, online, onDark }: {
-  name: string; image?: string | null; size?: number; group?: boolean; online?: boolean; onDark?: boolean;
+  name: string; /** Storage key of the photo. */ image?: string | null; size?: number; group?: boolean; online?: boolean; onDark?: boolean;
 }) {
   const c = useColors();
+  const photo = useFile(image);
   const tones = onDark ? call.tones : c.tones;
   const [back, front] = tones[[...name].reduce((n, x) => n + x.charCodeAt(0), 0) % tones.length];
   const shape = { width: size, height: size, borderRadius: group ? size * 0.32 : size / 2 };
@@ -50,7 +52,7 @@ export function Avatar({ name, image, size = 52, group, online, onDark }: {
         {group ? <Icon name="people" size={size * 0.44} color={front} /> : (
           <Text size={size * 0.34} weight={500} color={front} allowFontScaling={false}>{initials || '?'}</Text>
         )}
-        {image ? <Image source={{ uri: image }} style={[StyleSheet.absoluteFill, shape]} /> : null}
+        {photo ? <Image source={{ uri: photo }} style={[StyleSheet.absoluteFill, shape]} /> : null}
       </View>
       {online ? <View accessibilityLabel="Online" style={[styles.dot, { backgroundColor: c.accent, borderColor: c.bg }]} /> : null}
     </View>

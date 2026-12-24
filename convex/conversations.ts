@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
-import { avatarUrl, cleanText, deliveredUpTo, dropMember, membership, membersOf, receive, refuse, requireUser, userByUid, viewer } from "./lib";
+import { cleanText, deliveredUpTo, dropMember, membership, membersOf, receive, refuse, requireUser, userByUid, viewer } from "./lib";
 
 /** My chats, newest first, with the last message and the unread count (stops at 100). */
 export const mine = query({
@@ -32,7 +32,7 @@ export const mine = query({
           id: c._id,
           kind: c.kind,
           title: c.title ?? other?.name ?? "Deleted account",
-          avatar_url: await avatarUrl(ctx, other),
+          avatar_key: other?.avatar_key ?? null,
           other_id: other?.uid ?? null,
           last_message_at: Math.max(c.last_message_at, call?._creationTime ?? 0),
           last_sender_id: last?.sender_id ?? null,
@@ -64,7 +64,7 @@ export const members = query({
         const user = await userByUid(ctx, m.user_id);
         return {
           user_id: m.user_id, role: m.role, last_read_at: m.last_read_at, last_delivered_at: deliveredUpTo(m),
-          name: user?.name ?? "Deleted account", avatar_url: await avatarUrl(ctx, user),
+          name: user?.name ?? "Deleted account", avatar_key: user?.avatar_key ?? null,
         };
       }),
     );

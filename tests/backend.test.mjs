@@ -137,13 +137,20 @@ test("files: only members upload, one file per message, deleting the message rem
   await ann.m(api.messages.send, msg);
   const got = (await list(bob, conversation_id))[0];
   assert.deepEqual([got.media_name, got.media_size], ["a.txt", 5]);
-  assert.equal(await (await fetch(got.media_url)).text(), "hello");
+  const get = (key, u) => fetch(`${url.replace(".cloud", ".site")}/file/${key}`, { headers: u ? { Authorization: `Bearer ${u.token}` } : {} });
+  const file = await get(media_key, bob);
+  assert.deepEqual([file.status, file.headers.get("content-type"), await file.text()], [200, "text/plain", "hello"]);
+  assert.equal((await get(media_key)).status, 404, "a link without a login is worth nothing");
+  assert.equal((await get(media_key, cat)).status, 404, "not in this chat");
+  assert.equal((await get("nonsense", bob)).status, 404);
+  assert.ok(!JSON.stringify([got, await bob.q(api.users.list), await bob.q(api.conversations.mine)]).includes("http"), "no storage links");
   await refused(bob.m(api.messages.send, { ...msg, id: randomUUID() }), /already in use/);
   await refused(ann.m(api.users.update, { avatar_key: await upload("text/plain") }), /image/);
   await ann.m(api.users.update, { avatar_key: await upload("image/png") });
-  assert.ok((await bob.q(api.conversations.mine)).find((c) => c.id === conversation_id).avatar_url);
+  const { avatar_key } = (await bob.q(api.conversations.mine)).find((c) => c.id === conversation_id);
+  assert.deepEqual([(await get(avatar_key, cat)).status, (await get(avatar_key)).status], [200, 404]);
   await ann.m(api.messages.remove, { id: msg.id });
-  assert.equal((await fetch(got.media_url)).status, 404);
+  assert.equal((await get(media_key, bob)).status, 404);
 });
 
 test("DM call: start, answer, hang up; then decline and cancel", async () => {

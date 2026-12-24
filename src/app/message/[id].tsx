@@ -57,7 +57,7 @@ export default function MessageInfo() {
                   <Card>
                     {g.rows.map((p) => (
                       <Row
-                        key={p.user_id} tight title={p.name} left={<Avatar name={p.name} image={p.avatar_url} size={40} />}
+                        key={p.user_id} tight title={p.name} left={<Avatar name={p.name} image={p.avatar_key} size={40} />}
                         subtitle={g.status === 'sent' ? undefined
                           : g.status === 'seen' && p.seen_at && p.delivered_at && p.delivered_at !== p.seen_at
                             ? `${fullWhen(p.seen_at)} · delivered ${fullWhen(p.delivered_at)}`

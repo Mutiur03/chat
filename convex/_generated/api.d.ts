@@ -11,6 +11,7 @@
 import type * as calls from "../calls.js";
 import type * as conversations from "../conversations.js";
 import type * as google from "../google.js";
+import type * as http from "../http.js";
 import type * as lib from "../lib.js";
 import type * as messages from "../messages.js";
 import type * as push from "../push.js";
@@ -26,6 +27,7 @@ declare const fullApi: ApiFromModules<{
   calls: typeof calls;
   conversations: typeof conversations;
   google: typeof google;
+  http: typeof http;
   lib: typeof lib;
   messages: typeof messages;
   push: typeof push;
