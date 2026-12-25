@@ -122,7 +122,7 @@ export default function Settings() {
         </Card>
       ) : null}
       <Text size={14} color={c.muted} style={{ paddingHorizontal: 32 }}>
-        {VERSION ? `Chat ${VERSION}\n\n` : ''}Deleting removes your login, profile and photo for good. Messages you sent stay in other people’s chats.
+        {VERSION ? `Version ${VERSION}\n\n` : ''}Deleting removes your login, profile and photo for good. Messages you sent stay in other people’s chats.
       </Text>
     </ScrollView>
   );
