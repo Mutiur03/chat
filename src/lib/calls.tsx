@@ -67,8 +67,21 @@ const leaveOnServer = (id: Id<'calls'>) => {
 function duckSpeaker(client: RealtimeKitClient) {
   const talking = talkDetector();
   const turned = new Map<string, number>(); // track id to volume
+  let levels: number[] = [];
+  let lowered = 0;
   return DeviceEventEmitter.addListener('audioSamples', (sound: number[]) => {
-    const volume = talking(loudness(sound), Date.now()) && onSpeaker ? DUCKED : 1;
+    const level = loudness(sound);
+    const volume = talking(level, Date.now()) && onSpeaker ? DUCKED : 1;
+    // Temporary, to find the right knobs in duck.ts: how loud the microphone was in the last 2 seconds. No sound is kept.
+    levels.push(level);
+    if (volume < 1) lowered++;
+    if (levels.length === 200) {
+      levels.sort((a, b) => a - b);
+      const [low, middle, high, top] = [20, 100, 180, 199].map((i) => levels[i].toFixed(3));
+      console.log(`duck speaker=${onSpeaker} low=${low} middle=${middle} high=${high} top=${top} lowered=${lowered / 2}% tracks=${turned.size}`);
+      levels = [];
+      lowered = 0;
+    }
     for (const { audioTrack } of client.participants.joined.toArray()) {
       if (!audioTrack || (turned.get(audioTrack.id) ?? 1) === volume) continue;
       turned.set(audioTrack.id, volume);
