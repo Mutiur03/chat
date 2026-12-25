@@ -1,9 +1,9 @@
 import { router, usePathname } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, View } from 'react-native';
+import { ActivityIndicator, FlatList, Platform, Pressable, View } from 'react-native';
 import { StatusTicks } from '@/components/message-bubble';
 import { Icon } from '@/components/icon';
-import { Avatar, Button, Empty, IconButton, Row, SearchField, TabTitle, Text } from '@/components/ui';
+import { Avatar, Button, Empty, IconButton, Row, SearchField, TabTitle, Text, type IconName } from '@/components/ui';
 import { callTitle } from '@/lib/calls-context';
 import { useChats, type Conversation } from '@/lib/chat';
 import { shortWhen } from '@/lib/format';
@@ -50,6 +50,7 @@ export function ChatList() {
             <>
               {conversations.length ? <SearchField label="Search chats" value={search} onChangeText={setSearch} /> : null}
               {ready && !codeSeen() ? <SaveCode /> : null}
+              {Platform.OS === 'web' ? <AllowPopups /> : null}
             </>
           }
           ListEmptyComponent={
@@ -91,20 +92,36 @@ export function ChatList() {
 }
 
 /** Until the recovery code was opened once: losing the only device before that loses every message. */
-function SaveCode() {
+/** Browsers only ask for this after a click. */
+function AllowPopups() {
+  const [asking, setAsking] = useState(() => typeof Notification !== 'undefined' && Notification.permission === 'default');
+  if (!asking) return null;
+  return (
+    <Tip
+      icon="phone" title="Get a popup when someone calls" text="So you notice it in another tab or window."
+      onPress={() => Notification.requestPermission().then(() => setAsking(false))}
+    />
+  );
+}
+
+const SaveCode = () => (
+  <Tip icon="lock" title="Save your recovery code" text="Without it, your messages are lost if you lose this device." onPress={() => router.push('/recovery')} />
+);
+
+function Tip({ icon, title, text, onPress }: { icon: IconName; title: string; text: string; onPress: () => void }) {
   const c = useColors();
   return (
     <Pressable
-      accessibilityRole="button" onPress={() => router.push('/recovery')}
+      accessibilityRole="button" onPress={onPress}
       style={({ pressed }) => ({
         flexDirection: 'row', alignItems: 'center', gap: 14, marginHorizontal: 20, marginBottom: 10, marginTop: 4, padding: 16, borderRadius: 22,
         backgroundColor: c.card, opacity: pressed ? 0.7 : 1,
       })}
     >
-      <Icon name="lock" size={22} color={c.accent} />
+      <Icon name={icon} size={22} color={c.accent} />
       <View style={{ flex: 1 }}>
-        <Text size={16} weight={600}>Save your recovery code</Text>
-        <Text size={15} color={c.muted}>Without it, your messages are lost if you lose this device.</Text>
+        <Text size={16} weight={600}>{title}</Text>
+        <Text size={15} color={c.muted}>{text}</Text>
       </View>
     </Pressable>
   );

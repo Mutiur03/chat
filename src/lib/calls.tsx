@@ -275,6 +275,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
         const call = ended(mine?.callId) ?? ended(incomingId);
         const nativeId = call && (mine && call.id === mine.callId ? mine.nativeId : session?.id);
         if (nativeId) return Native.reportCallEnded(nativeId, call.status === 'missed' ? 'unanswered' : 'remoteEnded');
+        // Still ringing here, but answered on another device of mine. In a group it may have been someone else.
+        const answered = session?.status === 'ringing' && calls.find((c) => c.id === incomingId && c.status === 'active');
+        if (answered && conversationsRef.current?.find((c) => c.id === answered.conversation_id)?.kind === 'dm') {
+          return Native.reportCallEnded(session.id, 'answeredElsewhere');
+        }
       })
       .catch(() => {});
   }, [callId, calls, ring]);

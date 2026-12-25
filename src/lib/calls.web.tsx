@@ -1,5 +1,5 @@
 // Calls in a browser: same server and RealtimeKit as the phones, but the browser has no
-// call system, so ringing is a dialog inside the page and only works while it is open.
+// call system, so ringing is a dialog inside the page with ringing.ts, and only works while it is open.
 import RealtimeKitClient from '@cloudflare/realtimekit';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -13,6 +13,7 @@ import { encryptCall } from './call-crypto';
 import { useChats } from './chat';
 import { notice } from './dialogs';
 import { chatKey, withChatKey } from './keys';
+import { useRinging } from './ringing';
 import { useLive, useMe } from './session';
 import { call as look } from './theme';
 
@@ -120,7 +121,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
     const now = calls?.find((x) => x.id === current?.callId);
     if (now && isOver(now)) hangUp();
     const shown = calls?.find((x) => x.id === incoming?.call.id);
-    if (shown && isOver(shown)) setIncoming(null);
+    // In a chat of two, "active" means that I answered on another device.
+    if (shown && (isOver(shown) || (shown.status === 'active' && !incoming?.isGroup))) setIncoming(null);
     const call = calls?.find(
       (x) => x.status === 'ringing' && x.ready && x.caller_id !== me && Date.now() - x.created_at < RING_MS && !rung.current.has(x.id),
     );
@@ -129,6 +131,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
     const chat = conversations?.find((x) => x.id === call.conversation_id);
     setIncoming({ call, title: chat?.title ?? call.caller_name, isGroup: chat?.kind === 'group' });
   }, [calls, conversations, current, hangUp, incoming, me]);
+
+  const ringing = current ? null : incoming;
+  useRinging(ringing && { title: ringing.title, video: ringing.call.video }, current?.phase === 'ringing' ? current.title : null);
 
   const value = useMemo<Calls>(() => {
     const report = (e: unknown) => notice('Call', errorText(e));

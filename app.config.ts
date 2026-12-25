@@ -1,6 +1,6 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { ExpoConfig } from 'expo/config';
-import { withAppBuildGradle, type ConfigPlugin } from 'expo/config-plugins';
+import { withAppBuildGradle, withDangerousMod, type ConfigPlugin } from 'expo/config-plugins';
 
 const APP_ID = 'com.personal.chat'; // change before the first store upload; it is permanent after that
 const CAMERA = 'Used for video calls and for taking photos to send.';
@@ -18,6 +18,20 @@ const withLongPaths: ConfigPlugin = (config) =>
       '\nandroid { externalNativeBuild { cmake { version "3.31.4" } } }\n';
     return mod;
   });
+
+// The call library rings and vibrates once per call. This makes Android repeat it until the call is answered or over.
+const withRepeatedRing: ConfigPlugin = (config) =>
+  withDangerousMod(config, ['android', (mod) => {
+    const file = './node_modules/expo-callkit-telecom/android/src/main/java/expo/modules/callkittelecom/managers/CallNotificationManager.kt';
+    const before = 'postNotification(ctx, callId, displayName, "incoming call")';
+    const repeat = 'notification.flags = notification.flags or android.app.Notification.FLAG_INSISTENT';
+    const code = readFileSync(file, 'utf8');
+    if (!code.includes(repeat)) {
+      if (!code.includes(before)) throw new Error('expo-callkit-telecom changed: update withRepeatedRing in app.config.ts');
+      writeFileSync(file, code.replace(before, `${repeat}\n        ${before}`));
+    }
+    return mod;
+  }]);
 
 const config: ExpoConfig = {
   name: 'Chat',
@@ -72,9 +86,13 @@ const config: ExpoConfig = {
     '@cloudflare/react-native-webrtc',
     [
       'expo-callkit-telecom',
-      { incomingCallTimeout: 45, outgoingCallTimeout: 45, cameraPermission: CAMERA, microphonePermission: MICROPHONE },
+      {
+        incomingCallTimeout: 45, outgoingCallTimeout: 45, cameraPermission: CAMERA, microphonePermission: MICROPHONE,
+        sounds: ['./public/dialtone.mp3'], defaultDialtone: 'dialtone.mp3',
+      },
     ],
   ],
   experiments: { typedRoutes: true },
 };
-export default process.platform === 'win32' ? withLongPaths(config) : config;
+const ready = withRepeatedRing(config);
+export default process.platform === 'win32' ? withLongPaths(ready) : ready;
