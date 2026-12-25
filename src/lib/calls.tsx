@@ -2,6 +2,7 @@
 // (ringing, lock screen, audio route) and RealtimeKit (sound and picture).
 import type RealtimeKitClient from '@cloudflare/realtimekit';
 import { useRealtimeKitClient } from '@cloudflare/realtimekit-react-native';
+import { mediaDevices } from '@cloudflare/react-native-webrtc';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
 import * as Native from 'expo-callkit-telecom';
 import { requestCameraPermissionsAsync } from 'expo-image-picker';
@@ -18,6 +19,12 @@ import { useChats, type Conversation } from './chat';
 import { notice } from './dialogs';
 import { chatKey, withChatKey } from './keys';
 import { useLive, useMe } from './session';
+
+// WebRTC makes the microphone louder after the phone has removed the echo, and with it whatever echo is left.
+// The phone already sets a good level for calls, so this turns the extra boost off.
+const open = mediaDevices.getUserMedia.bind(mediaDevices);
+mediaDevices.getUserMedia = (wanted) =>
+  open(wanted?.audio ? { ...wanted, audio: { ...(wanted.audio === true ? {} : wanted.audio), googAutoGainControl: false } as object } : wanted);
 
 /** `nativeId` is the phone's id for the call; `callId` is our server's. */
 type Current = CallInfo & { nativeId: string; meeting?: RealtimeKitClient };
