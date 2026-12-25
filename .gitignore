@@ -39,6 +39,8 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+/modules/*/android/.gradle
+/modules/*/android/build
 # @generated expo skills start
 .agents/skills/expo-sqlite
 .claude/skills/expo-sqlite

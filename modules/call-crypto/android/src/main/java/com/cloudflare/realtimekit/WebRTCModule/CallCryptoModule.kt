@@ -7,10 +7,16 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
+import realtimekit.org.webrtc.AudioSource
 import realtimekit.org.webrtc.FrameCryptor
 import realtimekit.org.webrtc.FrameCryptorAlgorithm
 import realtimekit.org.webrtc.FrameCryptorFactory
 import realtimekit.org.webrtc.FrameCryptorKeyProvider
+import realtimekit.org.webrtc.MediaConstraints
+import realtimekit.org.webrtc.MediaStreamTrack
+import realtimekit.org.webrtc.PeerConnectionFactory
+import realtimekit.org.webrtc.RtpTransceiver
+import realtimekit.org.webrtc.VideoSource
 
 /**
  * Puts WebRTC's own frame encryption between the camera or microphone and the network. public/call-worker.js
@@ -29,11 +35,14 @@ class CallCryptoModule : Module() {
       onCallThread {
         val webrtc = (appContext.reactContext as? ReactContext)?.getNativeModule(WebRTCModule::class.java)
           ?: error("Calls are not ready")
-        val peer = connections(webrtc).get(connection)?.peerConnection ?: error("No such connection")
+        val observer = connections(webrtc).get(connection) ?: error("No such connection")
+        val peer = observer.peerConnection ?: error("No such connection")
         val algorithm = FrameCryptorAlgorithm.AES_GCM
         val cryptor = if (sending) {
-          val sender = peer.senders.first { it.id() == pipe }
-          FrameCryptorFactory.createFrameCryptorForRtpSender(webrtc.mFactory, sender, id, algorithm, keys())
+          val transceiver = observer.getTransceiver(pipe) ?: error("No such sender")
+          withTrack(webrtc.mFactory, transceiver) {
+            FrameCryptorFactory.createFrameCryptorForRtpSender(webrtc.mFactory, transceiver.sender, id, algorithm, keys())
+          }
         } else {
           val receiver = peer.receivers.first { it.id() == pipe }
           FrameCryptorFactory.createFrameCryptorForRtpReceiver(webrtc.mFactory, receiver, id, algorithm, keys())
@@ -50,6 +59,29 @@ class CallCryptoModule : Module() {
     Function("release") { onCallThread(::release) }
 
     OnDestroy { onCallThread(::release) }
+  }
+
+  /**
+   * The call service opens senders that have nothing to send yet. WebRTC crashes when it encrypts one of those,
+   * so it gets an empty track for as long as that takes. The encryption stays when a real track comes later.
+   */
+  private fun <T> withTrack(factory: PeerConnectionFactory, transceiver: RtpTransceiver, work: () -> T): T {
+    val sender = transceiver.sender
+    if (sender.track() != null) return work()
+    val video = transceiver.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO
+    val source = if (video) factory.createVideoSource(false) else factory.createAudioSource(MediaConstraints())
+    val track = if (video) factory.createVideoTrack("empty", source as VideoSource) else factory.createAudioTrack("empty", source as AudioSource)
+    try {
+      check(sender.setTrack(track, false)) { "The sender takes no track" }
+      try {
+        return work()
+      } finally {
+        sender.setTrack(null, false)
+      }
+    } finally {
+      track.dispose()
+      source.dispose()
+    }
   }
 
   private fun keys() = keys ?: FrameCryptorFactory.createFrameCryptorKeyProvider(
