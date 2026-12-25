@@ -4,8 +4,11 @@ import { ActivityIndicator, FlatList, Platform, Pressable, View } from 'react-na
 import { StatusTicks } from '@/components/message-bubble';
 import { Icon } from '@/components/icon';
 import { Avatar, Button, Empty, IconButton, Row, SearchField, TabTitle, Text, type IconName } from '@/components/ui';
-import { callTitle } from '@/lib/calls-context';
+import { applyUpdate, useAppUpdate, useUpdateChecks } from '@/lib/app-update';
+import { errorText } from '@/lib/backend';
+import { callTitle, useCalls } from '@/lib/calls-context';
 import { useChats, type Conversation } from '@/lib/chat';
+import { notice } from '@/lib/dialogs';
 import { shortWhen } from '@/lib/format';
 import { codeSeen, readMessage, useKeys } from '@/lib/keys';
 import { useMe, useReady } from '@/lib/session';
@@ -49,6 +52,7 @@ export function ChatList() {
           ListHeaderComponent={
             <>
               {conversations.length ? <SearchField label="Search chats" value={search} onChangeText={setSearch} /> : null}
+              <NewVersion />
               {ready && !codeSeen() ? <SaveCode /> : null}
               {Platform.OS === 'web' ? <AllowPopups /> : null}
             </>
@@ -91,7 +95,25 @@ export function ChatList() {
   );
 }
 
-/** Until the recovery code was opened once: losing the only device before that loses every message. */
+function NewVersion() {
+  useUpdateChecks();
+  const update = useAppUpdate();
+  const { current } = useCalls();
+  if (!update || current) return null; // both kinds close the app, which would end the call
+  const [title, text] =
+    update.step === 'restart' ? ['Update ready', 'Tap to restart Chat. It takes a moment.']
+    : update.step === 'downloading' ? ['Downloading the new version', `${Math.floor(update.progress * 100)}% of ${megabytes(update.size)}`]
+    : update.step === 'install' ? ['New version downloaded', 'Tap to install it. Your chats stay.']
+    : ['New version of Chat', `Tap to download, ${megabytes(update.size)}.`];
+  return (
+    <Tip
+      icon="down" title={title} text={text}
+      onPress={() => applyUpdate().catch((e) => notice('Could not update', errorText(e)))}
+    />
+  );
+}
+const megabytes = (bytes: number) => `${Math.ceil(bytes / 1e6)} MB`;
+
 /** Browsers only ask for this after a click. */
 function AllowPopups() {
   const [asking, setAsking] = useState(() => typeof Notification !== 'undefined' && Notification.permission === 'default');
@@ -104,6 +126,7 @@ function AllowPopups() {
   );
 }
 
+/** Until the recovery code was opened once: losing the only device before that loses every message. */
 const SaveCode = () => (
   <Tip icon="lock" title="Save your recovery code" text="Without it, your messages are lost if you lose this device." onPress={() => router.push('/recovery')} />
 );

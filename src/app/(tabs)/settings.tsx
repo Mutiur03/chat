@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Action, Avatar, Button, Card, ErrorText, Field, TabTitle, Text } from '@/components/ui';
+import { applyUpdate, checkForUpdate, useAppUpdate, VERSION } from '@/lib/app-update';
 import { convex, errorText } from '@/lib/backend';
 import { useCalls } from '@/lib/calls-context';
 import { confirm, notice } from '@/lib/dialogs';
@@ -13,14 +14,19 @@ import { wipeAndSignOut } from '@/lib/sign-out';
 import { useColors } from '@/lib/theme';
 import { api } from '../../../convex/_generated/api';
 
+const UPDATE = {
+  restart: 'Restart to update', available: 'Download new version', downloading: 'Downloading new version…', install: 'Install new version',
+};
+
 export default function Settings() {
   const c = useColors();
   const { user } = useSession();
   const ready = useReady();
   const profile = useLive(api.users.me, {});
-  const { hangUp } = useCalls();
+  const { hangUp, current } = useCalls();
+  const update = useAppUpdate();
   const [draft, setDraft] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'name' | 'photo' | 'account' | null>(null);
+  const [busy, setBusy] = useState<'name' | 'photo' | 'account' | 'update' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const name = draft ?? profile?.name ?? '';
 
@@ -103,8 +109,20 @@ export default function Settings() {
           )}
         />
       </Card>
+      {VERSION ? (
+        <Card>
+          <Action
+            icon="retry" disabled={!!busy || !!current || update?.step === 'downloading'} // updating closes the app, and would end a call
+            title={busy === 'update' ? 'Checking…' : update ? UPDATE[update.step] : 'Check for updates'}
+            onPress={() => run('update', async () => {
+              if (update) await applyUpdate();
+              else if (!(await checkForUpdate())) notice('No update', 'You have the newest version.');
+            })}
+          />
+        </Card>
+      ) : null}
       <Text size={14} color={c.muted} style={{ paddingHorizontal: 32 }}>
-        Deleting removes your login, profile and photo for good. Messages you sent stay in other people’s chats.
+        {VERSION ? `Chat ${VERSION}\n\n` : ''}Deleting removes your login, profile and photo for good. Messages you sent stay in other people’s chats.
       </Text>
     </ScrollView>
   );

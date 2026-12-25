@@ -1,16 +1,25 @@
 name: Android
 
+# A push to master reaches installed apps in one of two ways (src/lib/app-update.ts):
+# - The native code did not change: publish the JavaScript as an update.
+# - It did: build a new APK and offer it in the app.
+# Run by hand with "dev" to get the development app instead.
 on:
   push:
     branches: [master]
     paths-ignore: ['**.md', 'convex/**', 'tests/**']
   workflow_dispatch:
+    inputs:
+      dev:
+        description: Build the development app only
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write # releases
 
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ github.ref }}-${{ inputs.dev }}
   cancel-in-progress: true
 
 jobs:
@@ -21,17 +30,14 @@ jobs:
       EXPO_PUBLIC_CONVEX_URL: ${{ secrets.EXPO_PUBLIC_CONVEX_URL }}
       EXPO_PUBLIC_FIREBASE_API_KEY: ${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY }}
       EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_PROJECT_ID }}
+      APP_VARIANT: ${{ inputs.dev && 'dev' || 'release' }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v6
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
@@ -40,13 +46,72 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: printf '%s' "$GOOGLE_SERVICES_JSON" > google-services.json
+
+      # Before anything that changes the project, so that the same code always gives the same hash.
+      - name: Is there an app with this native code?
+        id: native
+        if: ${{ !inputs.dev }}
+        run: |
+          hash=$(npx @expo/fingerprint fingerprint:generate --platform android | jq -er .hash)
+          echo "RUNTIME_VERSION=$hash" >> "$GITHUB_ENV"
+          tags=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          if grep -qx "ota-$hash" <<< "$tags"; then echo "known=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Publish the update
+        if: ${{ steps.native.outputs.known }}
+        run: node scripts/publish-update.mjs
+
+      - uses: actions/setup-java@v6
+        if: ${{ !steps.native.outputs.known }}
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+        if: ${{ !steps.native.outputs.known }}
       - run: npx expo prebuild -p android
+        if: ${{ !steps.native.outputs.known }}
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+
+      # arm64 only: every current phone. An emulator on a PC needs x86_64 added.
       - name: Build the development app
+        if: ${{ inputs.dev }}
         working-directory: android
-        # arm64 only: every current phone. An emulator on a PC needs x86_64 added.
         run: ./gradlew :app:assembleDebug -x lint -x test --build-cache -PreactNativeArchitectures=arm64-v8a
       - uses: actions/upload-artifact@v7
+        if: ${{ inputs.dev }}
         with:
           name: chat-dev-android
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
+
+      - name: Build the app
+        if: ${{ !inputs.dev && !steps.native.outputs.known }}
+        working-directory: android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: >
+          ./gradlew :app:assembleRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease -x test
+          --build-cache -PreactNativeArchitectures=arm64-v8a "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
+
+      # Gradle signs with Android's public debug key, like the first builds of this app. signing/lineage proves that our
+      # own key took over from it, so those builds can be updated without losing their chats.
+      - name: Sign it and offer it to installed apps
+        if: ${{ !inputs.dev && !steps.native.outputs.known }}
+        env:
+          KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/release.jks"
+          "$(ls -d "$ANDROID_HOME"/build-tools/3* | sort -V | tail -1)/apksigner" sign \
+            --lineage signing/lineage --rotation-min-sdk-version 28 \
+            --ks android/app/debug.keystore --ks-pass pass:android \
+            --next-signer --ks "$RUNNER_TEMP/release.jks" --ks-pass env:KEYSTORE_PASSWORD \
+            --out chat.apk android/app/build/outputs/apk/release/app-release.apk
+          rm "$RUNNER_TEMP/release.jks"
+          echo "{\"build\":$GITHUB_RUN_NUMBER,\"size\":$(stat -c %s chat.apk)}" > version.json
+          gh release create "build-$GITHUB_RUN_NUMBER" chat.apk version.json --target "$GITHUB_SHA" --latest \
+            --title "Build $GITHUB_RUN_NUMBER" --notes "Download chat.apk to install Chat on an Android phone."
+          # Last: from now on, pushes with this native code become updates.
+          gh release create "ota-$RUNTIME_VERSION" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Updates for build $GITHUB_RUN_NUMBER" --notes "The app loads these files by itself."

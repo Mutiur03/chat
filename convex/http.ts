@@ -34,4 +34,24 @@ http.route({
   }),
 });
 
+// Tells the app which update to load (https://docs.expo.dev/technical-specs/expo-updates-1/). The files are in this
+// project's GitHub releases, put there by scripts/publish-update.mjs. GitHub cannot send the headers Expo asks for.
+const RELEASES = "https://github.com/Mutiur03/chat/releases/download";
+
+http.route({
+  path: "/updates/manifest",
+  method: "GET",
+  handler: httpAction(async (_ctx, request) => {
+    const headers = { "expo-protocol-version": "1", "expo-sfv-version": "0", "Cache-Control": "private, max-age=0" };
+    const runtime = request.headers.get("expo-runtime-version") ?? "";
+    if (!/^\w{1,64}$/.test(runtime)) return new Response("Bad runtime version", { status: 400 });
+    const none = new Response(null, { status: 204, headers });
+    if (request.headers.get("expo-platform") !== "android") return none;
+    const manifest = await fetch(`${RELEASES}/ota-${runtime}/manifest.json`);
+    if (manifest.status === 404) return none;
+    if (!manifest.ok) return new Response("Updates are unavailable", { status: 502 });
+    return new Response(await manifest.text(), { headers: { ...headers, "Content-Type": "application/json" } });
+  }),
+});
+
 export default http;
