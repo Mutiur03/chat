@@ -2,7 +2,7 @@
 // the keys come from the chat key, which it never sees.
 import type RealtimeKitClient from '@cloudflare/realtimekit';
 import { callKey, type ChatKey } from './crypto';
-import { canEncryptCalls, connectionOptions, guard, release, setKey } from './call-port';
+import { canEncryptCalls, chooseCodec, connectionOptions, guard, release, setKey } from './call-port';
 import { PermanentError } from './backend';
 
 type Pipe = Parameters<typeof guard>[0];
@@ -39,6 +39,7 @@ function patch() {
       if (t) {
         out(t.sender as never);
         guard(t.receiver as never, false);
+        if ((typeof args[0] === 'string' ? args[0] : args[0].kind) === 'video') chooseCodec(t);
       }
       return t;
     }

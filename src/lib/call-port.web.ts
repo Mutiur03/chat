@@ -25,6 +25,8 @@ export function guard(pipe: Pipe, sending: boolean) {
   ids.set(pipe, id);
   return id;
 }
+/** The call service picks VP8 in a browser. */
+export const chooseCodec = (_: RTCRtpTransceiver) => {};
 export const setKey = (id: string, key: string) => worker?.postMessage({ id, key });
 export function release() {
   worker?.terminate();

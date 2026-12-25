@@ -20,6 +20,14 @@ export function guard(pipe: Pipe, sending: boolean) {
   guarded.add(id);
   return id;
 }
+/**
+ * Sends the picture as VP8, like browsers do. A phone prefers H264, whose encrypted frames browsers cannot
+ * read: public/call-worker.js only knows VP8, and Chrome looks inside H264 frames before they are decrypted.
+ */
+export const chooseCodec = (transceiver: RTCRtpTransceiver) =>
+  transceiver.setCodecPreferences(
+    RTCRtpSender.getCapabilities('video')!.codecs.filter((c) => /^video\/(VP8|rtx|red|ulpfec)$/i.test(c.mimeType)),
+  );
 export const setKey = (id: string, key: string) => native!.setKey(id, key);
 export function release() {
   guarded.clear();
