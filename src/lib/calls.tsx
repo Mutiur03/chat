@@ -8,16 +8,16 @@ import * as Native from 'expo-callkit-telecom';
 import { requestCameraPermissionsAsync } from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
-import { DeviceEventEmitter, NativeModules } from 'react-native';
+import { NativeModules } from 'react-native';
 import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
 import { auth, convex, errorText } from './backend';
 import { CallsContext, isOver, leaveOnServer as leave, RING_MS, type Call, type CallInfo, type Calls, type Join, type StartCall } from './calls-context';
-import { encryptCall, lightVideo } from './call-crypto';
+import { encryptCall, incomingSound, lightVideo } from './call-crypto';
 import { watchConnection } from './call-health';
 import { useChats, type Conversation } from './chat';
 import { notice } from './dialogs';
-import { DUCKED, loudness, talkDetector } from './duck';
+import { CHECK_MS, feedbackDetector, LOWERED } from './feedback';
 import { chatKey, withChatKey } from './keys';
 import { useLive, useMe } from './session';
 
@@ -39,7 +39,7 @@ const windows = new Set<() => void>();
 let starting = false;
 let stopEncryption: (() => void) | undefined;
 let onSpeaker = false;
-let ducking: { remove: () => void } | undefined;
+let listening: ReturnType<typeof setInterval> | undefined;
 let phoneEvents: { remove: () => void }[] = [];
 
 const watch = (changed: () => void) => {
@@ -63,31 +63,37 @@ const leaveOnServer = (id: Id<'calls'>) => {
   return leave(id);
 };
 
-/** Turns the speaker down while someone talks next to it, see duck.ts. */
-function duckSpeaker(client: RealtimeKitClient) {
-  const talking = talkDetector();
-  const turned = new Map<string, number>(); // track id to volume
-  let levels: number[] = [];
-  let lowered = 0;
-  return DeviceEventEmitter.addListener('audioSamples', (sound: number[]) => {
-    const level = loudness(sound);
-    const volume = talking(level, Date.now()) && onSpeaker ? DUCKED : 1;
-    // Temporary, to find the right knobs in duck.ts: how loud the microphone was in the last 2 seconds. No sound is kept.
-    levels.push(level);
-    if (volume < 1) lowered++;
-    if (levels.length === 200) {
-      levels.sort((a, b) => a - b);
-      const [low, middle, high, top] = [20, 100, 180, 199].map((i) => levels[i].toFixed(3));
-      console.log(`duck speaker=${onSpeaker} low=${low} middle=${middle} high=${high} top=${top} lowered=${lowered / 2}% tracks=${turned.size}`);
-      levels = [];
-      lowered = 0;
+const setVolume = (volume: number) =>
+  incomingSound().forEach(({ track }) => (track as unknown as { _setVolume: (volume: number) => void })._setVolume(volume));
+
+/** Turns the speaker down when this phone and another one in the call feed each other, see feedback.ts. */
+function watchFeedback(nativeId: string) {
+  const heard = new Map<string, { energy: number; seconds: number; feedback: ReturnType<typeof feedbackDetector> }>();
+  let levels: string[] = [];
+  return setInterval(() => {
+    const call = currentRef.current;
+    if (call?.nativeId !== nativeId || !onSpeaker) return heard.clear();
+    if (call.close) return setVolume(LOWERED); // also for someone who joined since
+    for (const receiver of incomingSound()) {
+      const { id } = receiver.track;
+      receiver.getStats().then((stats) => {
+        stats.forEach((s) => {
+          if (s.type !== 'inbound-rtp' || s.kind !== 'audio') return;
+          const last = heard.get(id);
+          const now = { energy: s.totalAudioEnergy, seconds: s.totalSamplesDuration, feedback: last?.feedback ?? feedbackDetector() };
+          heard.set(id, now);
+          if (!last || !(now.seconds > last.seconds)) return;
+          const level = Math.sqrt(Math.max(0, now.energy - last.energy) / (now.seconds - last.seconds));
+          // Temporary, to check the knobs in feedback.ts. Only levels, no sound.
+          if (levels.push(level.toFixed(2)) === 8) {
+            console.log(`incoming sound ${levels.join(' ')}`);
+            levels = [];
+          }
+          if (now.feedback(level, Date.now()) && onSpeaker) update(nativeId, { close: true });
+        });
+      }).catch(() => {}); // the connection is gone
     }
-    for (const { audioTrack } of client.participants.joined.toArray()) {
-      if (!audioTrack || (turned.get(audioTrack.id) ?? 1) === volume) continue;
-      turned.set(audioTrack.id, volume);
-      (audioTrack as unknown as { _setVolume: (volume: number) => void })._setVolume(volume);
-    }
-  });
+  }, CHECK_MS);
 }
 
 /** Bluetooth and 2.4 GHz Wi-Fi disturb each other. A small picture leaves room for the sound. */
@@ -98,6 +104,10 @@ const onRoute = (route: Native.AudioRoute) => {
   lightVideo(bluetooth);
   onSpeaker = route.outputs.some((port) => port.portType === 'builtInSpeaker');
   if (bluetooth !== !!call.bluetooth) update(call.nativeId, { bluetooth });
+  if (!onSpeaker && call.close) {
+    update(call.nativeId, { close: false });
+    setVolume(1);
+  }
 };
 
 /** Drops sound and picture and forgets the call. Does not tell the server or the phone. */
@@ -106,7 +116,7 @@ const cleanUp = () => {
   setCurrent(null);
   old?.leave().catch(() => {});
   stopEncryption?.();
-  ducking?.remove();
+  clearInterval(listening);
   // RealtimeKit stops its own notification only while the window that started the call is open.
   NativeModules.RTKHelper?.stopMeetingService?.();
   if (!windows.size) stopPhoneEvents(); // the next window listens again, and gets what it missed
@@ -153,8 +163,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
       await secure.follow(client);
       update(nativeId, { meeting: client });
       onRoute(Native.getAudioSession().currentRoute);
-      ducking?.remove();
-      ducking = duckSpeaker(client);
+      clearInterval(listening);
+      listening = watchFeedback(nativeId);
 
       const connected = () => {
         const call = currentRef.current;

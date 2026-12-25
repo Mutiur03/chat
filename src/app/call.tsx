@@ -74,6 +74,13 @@ export default function CallScreen() {
               {call.bluetooth ? 'Reconnecting… Switching off your Bluetooth headset may help.' : 'Reconnecting…'}
             </Text>
           </View>
+        ) : connected && call.close ? (
+          <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.weak}>
+            <Text size={15} weight={600} color={look.text}>Speaker turned down</Text>
+            <Text size={14} color={look.muted} style={{ textAlign: 'center' }}>
+              The phones seem to be close together, which makes an echo. Moved apart? Switch the speaker off and on.
+            </Text>
+          </View>
         ) : null}
         <View style={styles.panel}>
           {Platform.OS === 'web' ? null : <Control icon="speaker" label="Speaker" on={call.speaker} onPress={toggleSpeaker} />}

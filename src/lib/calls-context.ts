@@ -21,6 +21,8 @@ export type CallInfo = {
   weak?: boolean;
   /** Sound goes through a Bluetooth headset, which shares the air with 2.4 GHz Wi-Fi. */
   bluetooth?: boolean;
+  /** Another phone in this call seems to be next to this one, so the speaker is turned down. */
+  close?: boolean;
 };
 export type StartCall = { conversationId: Id<'conversations'>; title: string; isGroup: boolean; video: boolean };
 

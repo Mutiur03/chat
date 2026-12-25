@@ -11,7 +11,9 @@ let call: Call | null = null;
 /** ponytail: whoever joins later is heard but not seen. Show the pictures in pages if calls get that big. */
 const MAX_PICTURES = 12;
 /** Which guarded receiver brings which track, and whose key it has now. */
-const incoming = new Map<string, { id: string; user_id?: string }>();
+const incoming = new Map<string, { id: string; receiver: RTCRtpReceiver; user_id?: string }>();
+/** What brings the sound of the others. */
+export const incomingSound = () => [...incoming.values()].map((i) => i.receiver).filter((r) => r.track.kind === 'audio');
 
 const keyFor = (c: Call, user_id: string | undefined) =>
   user_id && c.key.roster.some((p) => p.user_id === user_id) ? callKey(c.key, c.call_id, user_id) : null;
@@ -51,7 +53,7 @@ function patch() {
     constructor(options?: RTCConfiguration, ...rest: []) {
       super({ ...options, ...connectionOptions }, ...rest);
       this.addEventListener('track', ({ receiver, track }: RTCTrackEvent) => {
-        incoming.set(track.id, { id: guard(receiver as never, false) });
+        incoming.set(track.id, { id: guard(receiver as never, false), receiver });
       });
     }
     addTransceiver(...args: Parameters<RTCPeerConnection['addTransceiver']>) {
