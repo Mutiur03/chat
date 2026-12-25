@@ -16,6 +16,7 @@ android {
 }
 
 dependencies {
+  implementation 'com.facebook.react:react-android'
   implementation project(':cloudflare_react-native-webrtc')
   // The version that project brings into the app.
   compileOnly 'com.cloudflare.realtimekit:webrtc-android:137.7151.10.2'
