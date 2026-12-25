@@ -45,21 +45,36 @@ export function checkForUpdate() {
 
 async function check() {
   if (!native || update) return update;
+  let failed: unknown;
   if (Platform.OS === 'android') {
-    const res = await fetch(`${NEWEST}/version.json`, { cache: 'no-store' });
-    if (!res.ok && res.status !== 404) throw new Error('Could not check for updates. Try again later.');
-    const newest: { build: number; size: number } | null = res.ok ? await res.json() : null;
+    // GitHub not answering must not keep the other kind of update away.
+    const newest = await newestApk().catch((e) => void (failed = e));
     if (newest && newest.build > Number(native.Application.nativeBuildVersion)) {
       set({ step: apk(newest.build).size === newest.size ? 'install' : 'available', build: newest.build, size: newest.size });
       return update;
     }
-    if (folder().exists) folder().delete(); // the APK this app was installed from
+    if (!failed && folder().exists) folder().delete(); // the APK this app was installed from
   }
   if ((await native.Updates.checkForUpdateAsync()).isAvailable) {
     await native.Updates.fetchUpdateAsync();
     set({ step: 'restart' });
-  }
+  } else if (failed) throw failed;
   return update;
+}
+
+async function newestApk(): Promise<{ build: number; size: number } | null> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 8000); // some of GitHub's servers cannot be reached from every network
+  try {
+    const res = await fetch(`${NEWEST}/version.json`, { cache: 'no-store', signal: abort.signal });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error();
+    return await res.json();
+  } catch {
+    throw new Error('Could not check for updates. Try again later.');
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Looks when the app opens or comes back to the screen, at most once an hour. */
