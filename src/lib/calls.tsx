@@ -8,7 +8,7 @@ import * as Native from 'expo-callkit-telecom';
 import { requestCameraPermissionsAsync } from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
-import { NativeModules } from 'react-native';
+import { DeviceEventEmitter, NativeModules } from 'react-native';
 import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
 import { auth, convex, errorText } from './backend';
@@ -17,6 +17,7 @@ import { encryptCall, lightVideo } from './call-crypto';
 import { watchConnection } from './call-health';
 import { useChats, type Conversation } from './chat';
 import { notice } from './dialogs';
+import { DUCKED, loudness, talkDetector } from './duck';
 import { chatKey, withChatKey } from './keys';
 import { useLive, useMe } from './session';
 
@@ -37,6 +38,8 @@ const rung = new Set<string>();
 const windows = new Set<() => void>();
 let starting = false;
 let stopEncryption: (() => void) | undefined;
+let onSpeaker = false;
+let ducking: { remove: () => void } | undefined;
 let phoneEvents: { remove: () => void }[] = [];
 
 const watch = (changed: () => void) => {
@@ -60,12 +63,27 @@ const leaveOnServer = (id: Id<'calls'>) => {
   return leave(id);
 };
 
+/** Turns the speaker down while someone talks next to it, see duck.ts. */
+function duckSpeaker(client: RealtimeKitClient) {
+  const talking = talkDetector();
+  const turned = new Map<string, number>(); // track id to volume
+  return DeviceEventEmitter.addListener('audioSamples', (sound: number[]) => {
+    const volume = talking(loudness(sound), Date.now()) && onSpeaker ? DUCKED : 1;
+    for (const { audioTrack } of client.participants.joined.toArray()) {
+      if (!audioTrack || (turned.get(audioTrack.id) ?? 1) === volume) continue;
+      turned.set(audioTrack.id, volume);
+      (audioTrack as unknown as { _setVolume: (volume: number) => void })._setVolume(volume);
+    }
+  });
+}
+
 /** Bluetooth and 2.4 GHz Wi-Fi disturb each other. A small picture leaves room for the sound. */
 const onRoute = (route: Native.AudioRoute) => {
   const call = currentRef.current;
   if (!call) return;
   const bluetooth = route.outputs.some((port) => port.portType.startsWith('bluetooth'));
   lightVideo(bluetooth);
+  onSpeaker = route.outputs.some((port) => port.portType === 'builtInSpeaker');
   if (bluetooth !== !!call.bluetooth) update(call.nativeId, { bluetooth });
 };
 
@@ -75,6 +93,7 @@ const cleanUp = () => {
   setCurrent(null);
   old?.leave().catch(() => {});
   stopEncryption?.();
+  ducking?.remove();
   // RealtimeKit stops its own notification only while the window that started the call is open.
   NativeModules.RTKHelper?.stopMeetingService?.();
   if (!windows.size) stopPhoneEvents(); // the next window listens again, and gets what it missed
@@ -121,6 +140,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
       await secure.follow(client);
       update(nativeId, { meeting: client });
       onRoute(Native.getAudioSession().currentRoute);
+      ducking?.remove();
+      ducking = duckSpeaker(client);
 
       const connected = () => {
         const call = currentRef.current;
