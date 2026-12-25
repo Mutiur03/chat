@@ -10,6 +10,7 @@ import { api } from '../../convex/_generated/api';
 import { convex, errorText } from './backend';
 import { CallsContext, isOver, leaveOnServer, RING_MS, type Call, type CallInfo, type Calls, type Join, type StartCall } from './calls-context';
 import { encryptCall } from './call-crypto';
+import { watchConnection } from './call-health';
 import { useChats } from './chat';
 import { notice } from './dialogs';
 import { chatKey, withChatKey } from './keys';
@@ -76,12 +77,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
           if (!stale() && currentRef.current?.phase !== 'connected') update({ phase: 'connected', connectedAt: Date.now() });
         };
         client.participants.joined.on('participantJoined', connected);
-        client.participants.joined.on('participantLeft', () => {
-          if (!stale() && !info.isGroup) hangUp();
-        });
-        client.self.on('roomLeft', () => {
-          if (!stale()) hangUp();
-        });
+        watchConnection(client, { isGroup: info.isGroup, isLive: () => !stale(), onWeak: (weak) => update({ weak }), onLost: hangUp });
         // The camera can stop by itself: unplugged, or taken by another app.
         const camera = () => {
           if (!stale()) update({ cameraOn: client.self.videoEnabled });

@@ -16,6 +16,26 @@ const incoming = new Map<string, { id: string; user_id?: string }>();
 const keyFor = (c: Call, user_id: string | undefined) =>
   user_id && c.key.roster.some((p) => p.user_id === user_id) ? callKey(c.key, c.call_id, user_id) : null;
 
+/** What sends a picture in this call, with the sizes the call service asked for. */
+const cameras = new Map<RTCRtpSender, RTCRtpEncodingParameters[]>();
+let light = false;
+const resize = (sender: RTCRtpSender, full: RTCRtpEncodingParameters[]) => {
+  const settings = sender.getParameters();
+  settings.encodings.forEach((e, i) => {
+    const { scaleResolutionDownBy: scale, maxBitrate, maxFramerate } = full[i];
+    e.scaleResolutionDownBy = (scale ?? 1) * (light ? 2 : 1);
+    e.maxBitrate = light ? Math.min(maxBitrate ?? Infinity, 200_000) : maxBitrate;
+    e.maxFramerate = light ? 15 : maxFramerate;
+  });
+  sender.setParameters(settings).catch(() => {}); // of a connection that is gone already
+};
+/** Sends a picture of half the size, or the full one again. */
+export function lightVideo(on: boolean) {
+  if (light === on) return;
+  light = on;
+  cameras.forEach((full, sender) => resize(sender, full));
+}
+
 // Every connection the call service makes goes through this, before it can send its first frame.
 // Without a call there is no key, and without a key nothing passes.
 let patched = false;
@@ -39,7 +59,12 @@ function patch() {
       if (t) {
         out(t.sender as never);
         guard(t.receiver as never, false);
-        if ((typeof args[0] === 'string' ? args[0] : args[0].kind) === 'video') chooseCodec(t);
+        if ((typeof args[0] === 'string' ? args[0] : args[0].kind) === 'video') {
+          chooseCodec(t);
+          const full = t.sender.getParameters().encodings.map(({ scaleResolutionDownBy, maxBitrate, maxFramerate }) => ({ scaleResolutionDownBy, maxBitrate, maxFramerate }));
+          cameras.set(t.sender, full);
+          if (light) resize(t.sender, full);
+        }
       }
       return t;
     }
@@ -56,6 +81,7 @@ export function encryptCall(key: ChatKey, call_id: string, me: string) {
   if (!canEncryptCalls) throw new PermanentError('Calls are encrypted now. Install the newest version of the app to call.');
   release();
   incoming.clear();
+  cameras.clear();
   patch();
   const mine: Call = { key, call_id, me };
   call = mine;

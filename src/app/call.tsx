@@ -66,7 +66,15 @@ export default function CallScreen() {
         </View>
         {call.cameraOn ? <IconButton icon="flip" label="Flip camera" color={look.text} back={onVideo} onPress={flipCamera} /> : <View style={{ width: 44 }} />}
       </View>
-      <View pointerEvents="box-none" style={{ position: 'absolute', left: 12, right: 12, bottom: insets.bottom + 12, alignItems: 'center' }}>
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: 12, right: 12, bottom: insets.bottom + 12, alignItems: 'center', gap: 12 }}>
+        {connected && call.weak ? (
+          <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.weak}>
+            <Text size={15} weight={600} color={look.text}>Weak connection</Text>
+            <Text size={14} color={look.muted} style={{ textAlign: 'center' }}>
+              {call.bluetooth ? 'Reconnecting… Switching off your Bluetooth headset may help.' : 'Reconnecting…'}
+            </Text>
+          </View>
+        ) : null}
         <View style={styles.panel}>
           {Platform.OS === 'web' ? null : <Control icon="speaker" label="Speaker" on={call.speaker} onPress={toggleSpeaker} />}
           <Control icon="micOff" label="Mute" on={call.muted} onPress={toggleMute} />
@@ -95,6 +103,7 @@ function Control({ icon, label, on, danger, onPress }: { icon: IconName; label: 
 const styles = StyleSheet.create({
   time: { fontVariant: ['tabular-nums'] },
   title: { maxWidth: '92%', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 6, borderRadius: 26, backgroundColor: look.plate },
+  weak: { maxWidth: 400, alignItems: 'center', gap: 2, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 22, backgroundColor: look.plate },
   control: { width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center' },
   // Always has its color: Android forgets the round corners when that comes later.
   panel: { width: '100%', maxWidth: 400, flexDirection: 'row', justifyContent: 'space-around', paddingTop: 16, paddingBottom: 12, paddingHorizontal: 8, borderRadius: 36, backgroundColor: look.plate },

@@ -17,6 +17,10 @@ export type CallInfo = {
   muted: boolean;
   cameraOn: boolean;
   speaker: boolean;
+  /** The network is bad right now. */
+  weak?: boolean;
+  /** Sound goes through a Bluetooth headset, which shares the air with 2.4 GHz Wi-Fi. */
+  bluetooth?: boolean;
 };
 export type StartCall = { conversationId: Id<'conversations'>; title: string; isGroup: boolean; video: boolean };
 

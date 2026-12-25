@@ -12,7 +12,8 @@ import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
 import { auth, convex, errorText } from './backend';
 import { CallsContext, isOver, leaveOnServer as leave, RING_MS, type Call, type CallInfo, type Calls, type Join, type StartCall } from './calls-context';
-import { encryptCall } from './call-crypto';
+import { encryptCall, lightVideo } from './call-crypto';
+import { watchConnection } from './call-health';
 import { useChats, type Conversation } from './chat';
 import { notice } from './dialogs';
 import { chatKey, withChatKey } from './keys';
@@ -50,6 +51,15 @@ const leaveOnServer = (id: Id<'calls'>) => {
   // Closing the window also signed the server connection out.
   if (!windows.size) convex.setAuth(async () => (await auth.currentUser?.getIdToken()) ?? null);
   return leave(id);
+};
+
+/** Bluetooth and 2.4 GHz Wi-Fi disturb each other. A small picture leaves room for the sound. */
+const onRoute = (route: Native.AudioRoute) => {
+  const call = currentRef.current;
+  if (!call) return;
+  const bluetooth = route.outputs.some((port) => port.portType.startsWith('bluetooth'));
+  lightVideo(bluetooth);
+  if (bluetooth !== !!call.bluetooth) update(call.nativeId, { bluetooth });
 };
 
 /** Drops sound and picture and forgets the call. Does not tell the server or the phone. */
@@ -103,6 +113,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       if (!stillWanted()) return void client.leave().catch(() => {});
       await secure.follow(client);
       update(nativeId, { meeting: client });
+      onRoute(Native.getAudioSession().currentRoute);
 
       const connected = () => {
         const call = currentRef.current;
@@ -111,12 +122,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
         Native.reportOutgoingCallConnected(nativeId).catch(() => {}); // refused for incoming calls, which is fine
       };
       client.participants.joined.on('participantJoined', connected);
-      client.participants.joined.on('participantLeft', () => {
-        const call = currentRef.current;
-        if (call?.nativeId === nativeId && !call.isGroup) Native.endCall(nativeId).catch(cleanUp);
-      });
-      client.self.on('roomLeft', ({ state }: { state: string }) => {
-        if (state !== 'left' && stillWanted()) Native.endCall(nativeId).catch(cleanUp);
+      watchConnection(client, {
+        isGroup: !!currentRef.current?.isGroup,
+        isLive: stillWanted,
+        onWeak: (weak) => update(nativeId, { weak }),
+        onLost: () => void Native.endCall(nativeId).catch(cleanUp),
       });
       // The camera can stop by itself: refused, or taken by another app.
       const camera = () => update(nativeId, { cameraOn: client.self.videoEnabled });
@@ -220,6 +230,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         if (mine.callId) leaveOnServer(mine.callId);
         cleanUp();
       }),
+      Native.addAudioRouteChangedListener(({ currentRoute }) => onRoute(currentRoute)),
       Native.addSetMutedActionListener(({ id, isMuted }) => {
         if (currentRef.current?.nativeId !== id) return;
         update(id, { muted: isMuted });
