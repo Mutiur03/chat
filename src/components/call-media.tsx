@@ -2,17 +2,23 @@ import { RealtimeKitProvider, useRealtimeKitSelector } from '@cloudflare/realtim
 import { MediaStream, RTCView } from '@cloudflare/react-native-webrtc';
 import { useMemo } from 'react';
 import { StyleSheet } from 'react-native';
-import { CallTiles, type CallMode } from '@/components/call-tiles';
+import { CallTiles, useFit, type CallMode } from '@/components/call-tiles';
 import { useCalls } from '@/lib/calls-context';
 import { useMembers, type ChatId } from '@/lib/chat';
 
-function Video({ track, mirror, onTop }: { track: unknown; mirror?: boolean; onTop?: boolean }) {
+function Video({ track, mirror, onTop, whole }: { track: unknown; mirror?: boolean; onTop?: boolean; whole?: boolean }) {
+  const [fit, setPicture] = useFit(whole);
   const url = useMemo(() => {
     const stream = new MediaStream(undefined);
     stream.addTrack(track as Parameters<MediaStream['addTrack']>[0]);
     return stream.toURL();
   }, [track]);
-  return <RTCView streamURL={url} objectFit="cover" mirror={mirror} zOrder={onTop ? 1 : 0} style={StyleSheet.absoluteFill} />;
+  return (
+    <RTCView
+      streamURL={url} objectFit={fit} mirror={mirror} zOrder={onTop ? 1 : 0} style={StyleSheet.absoluteFill}
+      onDimensionsChange={whole ? (e) => setPicture(e.nativeEvent) : undefined}
+    />
+  );
 }
 
 function Tiles({ chat, onMode }: { chat: ChatId; onMode: (mode: CallMode) => void }) {
@@ -29,7 +35,7 @@ function Tiles({ chat, onMode }: { chat: ChatId; onMode: (mode: CallMode) => voi
       muted={!audioOn}
       mine={videoOn && myTrack ? <Video track={myTrack} mirror={facing !== 'environment'} onTop /> : null}
       people={joined.toArray().map((p) => ({
-        id: p.id, name: names.get(p.customParticipantId ?? '') ?? 'Unknown', muted: !p.audioEnabled, video: p.videoEnabled && p.videoTrack ? <Video track={p.videoTrack} /> : null,
+        id: p.id, name: names.get(p.customParticipantId ?? '') ?? 'Unknown', muted: !p.audioEnabled, video: p.videoEnabled && p.videoTrack ? <Video track={p.videoTrack} whole={joined.size === 1} /> : null,
       }))}
     />
   );

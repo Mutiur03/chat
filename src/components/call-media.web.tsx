@@ -1,10 +1,11 @@
 import type RealtimeKitClient from '@cloudflare/realtimekit';
 import { useEffect, useReducer, useRef } from 'react';
-import { CallTiles, type CallMode } from '@/components/call-tiles';
+import { CallTiles, useFit, type CallMode } from '@/components/call-tiles';
 import { useCalls } from '@/lib/calls-context';
 import { useMembers, type ChatId } from '@/lib/chat';
 
-function Media({ track, kind, mirror }: { track: MediaStreamTrack; kind: 'audio' | 'video'; mirror?: boolean }) {
+function Media({ track, kind, mirror, whole }: { track: MediaStreamTrack; kind: 'audio' | 'video'; mirror?: boolean; whole?: boolean }) {
+  const [fit, setPicture] = useFit(whole);
   const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   useEffect(() => {
     const element = ref.current;
@@ -19,7 +20,8 @@ function Media({ track, kind, mirror }: { track: MediaStreamTrack; kind: 'audio'
   return (
     <video
       ref={ref} autoPlay playsInline muted
-      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', transform: mirror ? 'scaleX(-1)' : undefined }}
+      onResize={(e) => setPicture({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight })}
+      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: fit, transform: mirror ? 'scaleX(-1)' : undefined }}
     />
   );
 }
@@ -48,7 +50,7 @@ function Tiles({ chat, meeting, onMode }: { chat: ChatId; meeting: RealtimeKitCl
         muted={!self.audioEnabled}
         mine={self.videoEnabled && self.videoTrack ? <Media kind="video" track={self.videoTrack} mirror /> : null}
         people={people.map((p) => ({
-          id: p.id, name: names.get(p.customParticipantId ?? '') ?? 'Unknown', muted: !p.audioEnabled, video: p.videoEnabled && p.videoTrack ? <Media kind="video" track={p.videoTrack} /> : null,
+          id: p.id, name: names.get(p.customParticipantId ?? '') ?? 'Unknown', muted: !p.audioEnabled, video: p.videoEnabled && p.videoTrack ? <Media kind="video" track={p.videoTrack} whole={people.length === 1} /> : null,
         }))}
       />
     </>

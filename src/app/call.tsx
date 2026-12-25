@@ -57,29 +57,21 @@ export default function CallScreen() {
       <View style={{ position: 'absolute', top: insets.top + 8, left: 8, right: 8, flexDirection: 'row', alignItems: 'center' }}>
         <IconButton icon="down" label="Back to chats" color={look.text} back={onVideo} onPress={close} />
         <View style={{ flex: 1, alignItems: 'center' }}>
-          {shown === 'group' ? (
-            <>
+          {shown !== 'dial' ? (
+            <View style={styles.title}>
               <Text accessibilityRole="header" numberOfLines={1} weight={600} color={look.text}>{call.title}</Text>
               <Text size={14} color={look.muted} style={styles.time}>{status}</Text>
-            </>
+            </View>
           ) : null}
         </View>
         {call.cameraOn ? <IconButton icon="flip" label="Flip camera" color={look.text} back={onVideo} onPress={flipCamera} /> : <View style={{ width: 44 }} />}
       </View>
       <View pointerEvents="box-none" style={{ position: 'absolute', left: 12, right: 12, bottom: insets.bottom + 12, alignItems: 'center' }}>
-        <View style={[styles.panel, { backgroundColor: onVideo }]}>
-          {shown === 'video' ? (
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12, paddingHorizontal: 8 }}>
-              <Text accessibilityRole="header" numberOfLines={1} size={20} weight={600} color={look.text} style={{ flex: 1 }}>{call.title}</Text>
-              <Text color={look.muted} style={styles.time}>{status}</Text>
-            </View>
-          ) : null}
-          <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
-            {Platform.OS === 'web' ? null : <Control icon="speaker" label="Speaker" on={call.speaker} onPress={toggleSpeaker} />}
-            <Control icon="micOff" label="Mute" on={call.muted} onPress={toggleMute} />
-            <Control icon="video" label="Camera" on={call.cameraOn} onPress={toggleCamera} />
-            <Control icon="phone" label="End call" danger onPress={hangUp} />
-          </View>
+        <View style={styles.panel}>
+          {Platform.OS === 'web' ? null : <Control icon="speaker" label="Speaker" on={call.speaker} onPress={toggleSpeaker} />}
+          <Control icon="micOff" label="Mute" on={call.muted} onPress={toggleMute} />
+          <Control icon="video" label="Camera" on={call.cameraOn} onPress={toggleCamera} />
+          <Control icon="phone" label="End call" danger onPress={hangUp} />
         </View>
       </View>
     </View>
@@ -102,6 +94,8 @@ function Control({ icon, label, on, danger, onPress }: { icon: IconName; label: 
 
 const styles = StyleSheet.create({
   time: { fontVariant: ['tabular-nums'] },
-  control: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
-  panel: { width: '100%', maxWidth: 460, padding: 14, gap: 14, borderRadius: 34 },
+  title: { maxWidth: '92%', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 6, borderRadius: 26, backgroundColor: look.plate },
+  control: { width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center' },
+  // Always has its color: Android forgets the round corners when that comes later.
+  panel: { width: '100%', maxWidth: 400, flexDirection: 'row', justifyContent: 'space-around', paddingTop: 16, paddingBottom: 12, paddingHorizontal: 8, borderRadius: 36, backgroundColor: look.plate },
 });
