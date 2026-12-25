@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
-import { cleanText, deliveredUpTo, dropMember, membership, membersOf, receive, refuse, requireUser, userByUid, viewer } from "./lib";
+import { cleanText, deliveredUpTo, dropMember, membership, membersOf, messageForApp, receive, refuse, requireUser, userByUid, viewer, visibleMessages } from "./lib";
 
 /** My chats, newest first, with the last message and the unread count (stops at 100). */
 export const mine = query({
@@ -13,8 +13,7 @@ export const mine = query({
     const rows = await Promise.all(
       memberships.map(async (my) => {
         const c = (await ctx.db.get(my.conversation_id))!;
-        const messages = () => ctx.db.query("messages").withIndex("by_conversation", (q) => q.eq("conversation_id", c._id));
-        const last = await messages().order("desc").first();
+        const last = await visibleMessages(ctx, my).order("desc").first();
         const calls = await Promise.all(
           (["ringing", "active", "ended", "missed", "declined"] as const).map((status) =>
             ctx.db.query("calls").withIndex("by_conversation_status", (q) => q.eq("conversation_id", c._id).eq("status", status)).order("desc").first(),
@@ -35,10 +34,7 @@ export const mine = query({
           avatar_key: other?.avatar_key ?? null,
           other_id: other?.uid ?? null,
           last_message_at: Math.max(c.last_message_at, call?._creationTime ?? 0),
-          last_sender_id: last?.sender_id ?? null,
-          last_kind: last?.kind ?? null,
-          last_body: last?.body?.slice(0, 200) ?? null,
-          last_deleted: !!last?.deleted_at,
+          last_message: last && messageForApp(last),
           /** How far my own last message got. Null when the last message is not mine. */
           last_status: !last || !people.length ? null
             : people.every((m) => m.last_read_at >= last._creationTime) ? ("seen" as const)
@@ -64,7 +60,7 @@ export const members = query({
         const user = await userByUid(ctx, m.user_id);
         return {
           user_id: m.user_id, role: m.role, last_read_at: m.last_read_at, last_delivered_at: deliveredUpTo(m),
-          name: user?.name ?? "Deleted account", avatar_key: user?.avatar_key ?? null,
+          name: user?.name ?? "Deleted account", avatar_key: user?.avatar_key ?? null, public_key: user?.public_key ?? null,
         };
       }),
     );

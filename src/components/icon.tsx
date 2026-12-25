@@ -27,6 +27,7 @@ const PATHS = {
   settings: `M4 8h6M16 8h4M4 16h4M14 16h6${circle(13, 8, 3)}${circle(11, 16, 3)}`,
   check: 'm5.5 12.5 4.5 4.5 9-10',
   checks: 'm2 12.5 4.5 4.5 9-10M11.5 16l1 1 9-10',
+  lock: `${rect(5.5, 10.5, 13, 9.5, 2.5)}M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5`,
   clock: `${circle(12, 12, 8)}M12 7.5V12l3 2`,
   info: `${circle(12, 12, 8)}M12 11.5V16M12 8v.1`,
   close: 'm6 6 12 12M18 6 6 18',

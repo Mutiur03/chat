@@ -2,6 +2,7 @@ import type RealtimeKitClient from '@cloudflare/realtimekit';
 import { useEffect, useReducer, useRef } from 'react';
 import { CallTiles, type CallMode } from '@/components/call-tiles';
 import { useCalls } from '@/lib/calls-context';
+import { useMembers, type ChatId } from '@/lib/chat';
 
 function Media({ track, kind, mirror }: { track: MediaStreamTrack; kind: 'audio' | 'video'; mirror?: boolean }) {
   const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
@@ -23,7 +24,9 @@ function Media({ track, kind, mirror }: { track: MediaStreamTrack; kind: 'audio'
   );
 }
 
-function Tiles({ meeting, onMode }: { meeting: RealtimeKitClient; onMode: (mode: CallMode) => void }) {
+function Tiles({ chat, meeting, onMode }: { chat: ChatId; meeting: RealtimeKitClient; onMode: (mode: CallMode) => void }) {
+  // Not the names the call service gives: the keys belong to these.
+  const names = new Map(useMembers(chat).map((m) => [m.user_id, m.name]));
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     const { self, participants } = meeting;
@@ -45,7 +48,7 @@ function Tiles({ meeting, onMode }: { meeting: RealtimeKitClient; onMode: (mode:
         muted={!self.audioEnabled}
         mine={self.videoEnabled && self.videoTrack ? <Media kind="video" track={self.videoTrack} mirror /> : null}
         people={people.map((p) => ({
-          id: p.id, name: p.name, muted: !p.audioEnabled, video: p.videoEnabled && p.videoTrack ? <Media kind="video" track={p.videoTrack} /> : null,
+          id: p.id, name: names.get(p.customParticipantId ?? '') ?? 'Unknown', muted: !p.audioEnabled, video: p.videoEnabled && p.videoTrack ? <Media kind="video" track={p.videoTrack} /> : null,
         }))}
       />
     </>
@@ -53,6 +56,6 @@ function Tiles({ meeting, onMode }: { meeting: RealtimeKitClient; onMode: (mode:
 }
 
 export function CallMedia({ onMode }: { onMode: (mode: CallMode) => void }) {
-  const { meeting } = useCalls();
-  return meeting ? <Tiles meeting={meeting} onMode={onMode} /> : null;
+  const { meeting, current } = useCalls();
+  return meeting && current ? <Tiles chat={current.conversationId} meeting={meeting} onMode={onMode} /> : null;
 }

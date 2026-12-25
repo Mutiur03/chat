@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PeoplePicker } from '@/components/people-picker';
 import { Button, ErrorText, Field, IconButton, Title } from '@/components/ui';
 import { convex, errorText } from '@/lib/backend';
+import { expectPeople } from '@/lib/keys';
 import { useColors } from '@/lib/theme';
 import { api } from '../../convex/_generated/api';
 
@@ -24,6 +25,7 @@ export default function NewChat() {
       const id = isGroup
         ? await convex.mutation(api.conversations.createGroup, { title: title.trim(), user_ids: selected })
         : await convex.mutation(api.conversations.createDm, { other: selected[0] });
+      expectPeople(id, selected, !isGroup);
       router.dismissTo('/');
       router.push(`/chat/${id}`);
     } catch (e) {

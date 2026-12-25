@@ -1,5 +1,5 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PeoplePicker } from '@/components/people-picker';
@@ -9,6 +9,7 @@ import { convex, errorText } from '@/lib/backend';
 import { useCalls } from '@/lib/calls-context';
 import { useChats, useMembers, type ChatId } from '@/lib/chat';
 import { choose, confirm, notice } from '@/lib/dialogs';
+import { expectPeople, isVerified, joinedOf, joinedSeen, readersOf, useKeys } from '@/lib/keys';
 import { useLive, useMe } from '@/lib/session';
 import { useColors } from '@/lib/theme';
 import { api } from '../../../convex/_generated/api';
@@ -21,6 +22,7 @@ export default function Info() {
   const { conversations, online } = useChats();
   const members = useMembers(id);
   const { start, current } = useCalls();
+  useKeys();
   const conversation = conversations?.find((x) => x.id === id);
   const otherId = conversation?.other_id;
   const isGroup = conversation?.kind === 'group';
@@ -45,7 +47,13 @@ export default function Info() {
     }
   }
 
+  const news = joinedOf(id).length > 0;
+  useEffect(() => {
+    if (news) joinedSeen(id);
+  }, [id, news]);
+
   if (!conversation) return null;
+  const strangers = members.length ? readersOf(id).filter((x) => !members.some((m) => m.user_id === x)) : [];
 
   if (adding) {
     return (
@@ -58,7 +66,10 @@ export default function Info() {
         />
         <View style={{ paddingHorizontal: 24, paddingTop: 16, paddingBottom: insets.bottom + 8, gap: 4, borderTopWidth: 1, borderColor: c.line, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
           <ErrorText>{error}</ErrorText>
-          <Button title="Add" busy={busy} disabled={!adding.length} onPress={() => run(() => convex.mutation(api.conversations.addMembers, { conversation_id: id, user_ids: adding }), () => setAdding(null))} />
+          <Button title="Add" busy={busy} disabled={!adding.length} onPress={() => run(() => convex.mutation(api.conversations.addMembers, { conversation_id: id, user_ids: adding }), () => {
+            expectPeople(id, adding, false);
+            setAdding(null);
+          })} />
           <Button kind="plain" title="Cancel" onPress={() => setAdding(null)} />
         </View>
       </View>
@@ -111,6 +122,7 @@ export default function Info() {
               key={m.user_id}
               left={<Avatar name={m.name} image={m.avatar_key} size={40} online={online.has(m.user_id)} />}
               title={m.user_id === me ? `${m.name} (you)` : m.name}
+              subtitle={m.public_key ? undefined : 'Cannot read new messages before updating the app'}
               tight
               right={m.role === 'admin' ? <Text size={15} color={c.muted}>Admin</Text> : null}
               onPress={m.user_id === me ? undefined : () => choose(m.name, [
@@ -118,18 +130,31 @@ export default function Info() {
                   text: 'Message', icon: 'chat',
                   onPress: () => run(async () => {
                     const dm = await convex.mutation(api.conversations.createDm, { other: m.user_id });
+                    expectPeople(dm, [m.user_id], true);
                     router.dismissTo('/');
                     router.push(`/chat/${dm}`);
                   }),
                 },
+                { text: 'Security code', icon: 'lock', onPress: () => router.push({ pathname: '/security/[id]', params: { id: m.user_id, name: m.name } }) },
                 ...(isAdmin ? [{ text: 'Remove from group', icon: 'block' as const, destructive: true, onPress: () => void run(() => convex.mutation(api.conversations.removeMember, { conversation_id: id, user_id: m.user_id })) }] : []),
               ])}
             />
           ))}
+          {strangers.length ? (
+            <Text size={15} color={c.danger} style={{ paddingHorizontal: 20, paddingVertical: 12 }}>
+              {`${strangers.length === 1 ? 'One person' : `${strangers.length} people`} not on this list can still read this chat. After someone leaves, that ends with the next message. If it does not, do not trust this chat.`}
+            </Text>
+          ) : null}
         </Card>
       ) : null}
 
       <Card>
+        {!isGroup && otherId ? (
+          <Action
+            icon="lock" title={isVerified(otherId) ? 'Security code, checked' : 'Security code'}
+            onPress={() => router.push({ pathname: '/security/[id]', params: { id: otherId, name: conversation.title } })}
+          />
+        ) : null}
         {!isGroup && otherId ? (
           <Action
             icon="block" color={blocked ? undefined : c.danger} title={blocked ? 'Unblock' : 'Block'} disabled={busy}

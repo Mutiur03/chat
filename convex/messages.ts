@@ -2,33 +2,17 @@ import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalQuery, mutation, query } from "./_generated/server";
-import { claimFile, cleanText, deliveredUpTo, devicesOf, dmBlocked, membership, membersOf, receive, refuse, requireUser, setOnline, userByUid, viewer } from "./lib";
+import { claimFile, deliveredUpTo, devicesOf, dmBlocked, isFresh, membership, membersOf, messageForApp, receive, refuse, requireUser, setOnline, STALE_KEY, userByUid, viewer, visibleMessages } from "./lib";
 
 /** Newest first. */
 export const list = query({
   args: { conversation_id: v.id("conversations"), paginationOpts: paginationOptsValidator },
   handler: async (ctx, { conversation_id, paginationOpts }) => {
     const uid = await viewer(ctx);
-    if (!uid || !(await membership(ctx, conversation_id, uid))) return { page: [], isDone: true, continueCursor: "" };
-    const result = await ctx.db
-      .query("messages")
-      .withIndex("by_conversation", (q) => q.eq("conversation_id", conversation_id))
-      .order("desc")
-      .paginate(paginationOpts);
-    const page = result.page.map((m) => ({
-      id: m.client_id,
-      sender_id: m.sender_id,
-      kind: m.kind,
-      body: m.body ?? null,
-      media_key: m.media_key ?? null,
-      media_name: m.media_name ?? null,
-      media_mime: m.media_mime ?? null,
-      media_size: m.media_size ?? null,
-      media_duration_ms: m.media_duration_ms ?? null,
-      created_at: m._creationTime,
-      deleted_at: m.deleted_at ?? null,
-    }));
-    return { ...result, page };
+    const my = uid && (await membership(ctx, conversation_id, uid));
+    if (!my) return { page: [], isDone: true, continueCursor: "" };
+    const result = await visibleMessages(ctx, my).order("desc").paginate(paginationOpts);
+    return { ...result, page: result.page.map(messageForApp) };
   },
 });
 
@@ -86,20 +70,16 @@ export const uploadUrl = mutation({
   },
 });
 
-const LABELS: Record<string, string> = { image: "Photo", voice: "Voice message", file: "File" };
-
+/** Takes only sealed messages. What is in them is checked by the apps that open them: the server cannot. */
 export const send = mutation({
   args: {
     id: v.string(),
     conversation_id: v.id("conversations"),
-    kind: v.union(v.literal("text"), v.literal("image"), v.literal("file"), v.literal("voice")),
-    body: v.optional(v.string()),
+    epoch: v.number(),
+    sealed: v.string(),
     media_key: v.optional(v.id("_storage")),
-    media_name: v.optional(v.string()),
-    media_mime: v.optional(v.string()),
-    media_duration_ms: v.optional(v.number()),
   },
-  handler: async (ctx, { id, conversation_id, kind, body, media_key, ...media }) => {
+  handler: async (ctx, { id, conversation_id, epoch, sealed, media_key }) => {
     const sender_id = await requireUser(ctx);
     const my = await membership(ctx, conversation_id, sender_id);
     const conversation = await ctx.db.get(conversation_id);
@@ -110,22 +90,11 @@ export const send = mutation({
     if (sent?.sender_id === sender_id && sent.conversation_id === conversation_id) return; // an earlier try got through
     if (sent) throw refuse("Invalid message");
 
-    let content;
-    if (kind === "text") {
-      content = { body: cleanText(body ?? "", 4000, "Message") };
-    } else {
-      if (!media_key) throw refuse("The file is missing");
-      const file = await claimFile(ctx, media_key);
-      content = {
-        media_key,
-        media_size: file.size,
-        media_name: media.media_name?.slice(0, 255),
-        media_mime: media.media_mime?.slice(0, 255),
-        media_duration_ms: media.media_duration_ms,
-      };
-    }
+    if (sealed.length < 100 || sealed.length > 32_000 || !/^[A-Za-z0-9+/]+=*$/.test(sealed)) throw refuse("Invalid message");
+    if (!(await isFresh(ctx, conversation_id, epoch))) return STALE_KEY;
+    if (media_key) await claimFile(ctx, media_key);
     await receive(ctx, my, "seen"); // whoever answers has seen what came before
-    const messageId = await ctx.db.insert("messages", { client_id: id, conversation_id, sender_id, kind, ...content });
+    const messageId = await ctx.db.insert("messages", { client_id: id, conversation_id, sender_id, kind: "sealed", epoch, sealed, media_key });
     const at = (await ctx.db.get(messageId))!._creationTime;
     await ctx.db.patch(conversation_id, { last_message_at: at });
     await ctx.db.patch(my._id, { last_read_at: at });
@@ -135,12 +104,12 @@ export const send = mutation({
     const devices = await devicesOf(ctx, others);
     if (!devices.length) return;
     const name = (await userByUid(ctx, sender_id))!.name;
-    const text = LABELS[kind] ?? content.body!.slice(0, 200);
     await ctx.scheduler.runAfter(0, internal.push.send, {
       devices,
       push: {
         type: "message", conversationId: conversation_id,
-        title: conversation.title ?? name, body: conversation.title ? `${name}: ${text}` : text,
+        // Google and Apple carry this, and we cannot read the message anyway.
+        title: conversation.title ?? name, body: conversation.title ? `${name}: New message` : "New message",
       },
     });
   },
@@ -155,7 +124,7 @@ export const remove = mutation({
     if (m.deleted_at) return;
     if (m.media_key) await ctx.storage.delete(m.media_key);
     await ctx.db.patch(m._id, {
-      deleted_at: Date.now(), body: undefined, media_key: undefined, media_name: undefined,
+      deleted_at: Date.now(), epoch: undefined, sealed: undefined, body: undefined, media_key: undefined, media_name: undefined,
       media_mime: undefined, media_size: undefined, media_duration_ms: undefined,
     });
   },

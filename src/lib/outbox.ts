@@ -4,7 +4,9 @@ import { useSyncExternalStore } from 'react';
 import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
 import { readCache, writeCache } from './cache';
-import { upload, type LocalFile } from './media';
+import { sealMessage } from './crypto';
+import { withChatKey } from './keys';
+import { uploadSealed, type LocalFile, type Uploaded } from './media';
 import { convex, errorText, PermanentError } from './backend';
 
 export type Kind = 'text' | 'image' | 'file' | 'voice';
@@ -14,7 +16,7 @@ export type Pending = {
   kind: Kind;
   body: string | null;
   file?: LocalFile;
-  uploaded?: Id<'_storage'>;
+  sent_file?: Uploaded;
   created_at: number;
   error?: string;
 };
@@ -29,6 +31,8 @@ function set(next: Pending[]) {
   writeCache('outbox', items);
   listeners.forEach((l) => l());
 }
+/** False once the user signed out or deleted it. */
+const waiting = (id: string) => items.some((i) => i.id === id);
 const patch = (id: string, change: Partial<Pending>) =>
   set(items.map((i) => (i.id === id ? { ...i, ...change } : i)));
 
@@ -57,22 +61,31 @@ export function clearOutbox() {
 }
 
 async function send(item: Pending) {
-  let { uploaded } = item;
+  let { sent_file } = item;
   try {
-    if (item.file && !uploaded) {
-      uploaded = await upload(item.file, item.conversation_id);
-      patch(item.id, { uploaded });
+    if (item.file && !sent_file) {
+      sent_file = await uploadSealed(item.file, item.conversation_id);
+      if (!waiting(item.id)) throw new PermanentError('No longer waiting');
+      patch(item.id, { sent_file });
     }
     // Offline, this waits for the connection. A repeat of a message that got through does nothing.
-    await convex.mutation(api.messages.send, {
-      id: item.id,
-      conversation_id: item.conversation_id,
-      kind: item.kind,
-      body: item.body ?? undefined,
-      media_key: uploaded,
-      media_name: item.file?.name,
-      media_mime: item.file?.mime,
-      media_duration_ms: item.file?.durationMs,
+    await withChatKey(item.conversation_id, (key, me) => {
+      if (!waiting(item.id)) throw new PermanentError('No longer waiting');
+      return convex.mutation(api.messages.send, {
+        id: item.id,
+        conversation_id: item.conversation_id,
+        epoch: key.epoch,
+        sealed: sealMessage(me, me.uid, key, item.id, {
+          kind: item.kind,
+          body: item.body ?? undefined,
+          name: item.file?.name,
+          mime: item.file?.mime,
+          ms: item.file?.durationMs,
+          size: sent_file?.size,
+          file: sent_file?.secret,
+        }),
+        media_key: sent_file?.key,
+      });
     });
   } catch (e) {
     // The server answered and said no. Anything else is connection trouble.

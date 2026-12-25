@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.mutiur.chat'
+version = '1.0.0'
+
+android {
+  namespace "com.mutiur.chat.callcrypto"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+}
+
+dependencies {
+  implementation project(':cloudflare_react-native-webrtc')
+  // The version that project brings into the app.
+  compileOnly 'com.cloudflare.realtimekit:webrtc-android:137.7151.10.2'
+}

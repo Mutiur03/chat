@@ -3,7 +3,12 @@ import { v } from "convex/values";
 
 // People are identified by their Firebase uid everywhere. Times are milliseconds.
 export default defineSchema({
-  users: defineTable({ uid: v.string(), name: v.string(), avatar_key: v.optional(v.id("_storage")) })
+  users: defineTable({
+    uid: v.string(),
+    name: v.string(),
+    avatar_key: v.optional(v.id("_storage")),
+    public_key: v.optional(v.string()), // missing until the person opened an app with encryption
+  })
     .index("by_uid", ["uid"])
     .index("by_avatar", ["avatar_key"]),
 
@@ -36,13 +41,29 @@ export default defineSchema({
     at: v.number(),
   }).index("by_user", ["user_id", "conversation_id", "kind", "up_to"]),
 
+  // The key of a chat, by number. The server only ever has it locked, in key_shares. See docs/encryption.md.
+  chat_keys: defineTable({
+    conversation_id: v.id("conversations"),
+    epoch: v.number(),
+    creator_id: v.string(),
+    roster: v.array(v.object({ user_id: v.string(), public_key: v.string() })), // who it was locked for
+    commit: v.string(),
+    signature: v.string(),
+  }).index("by_conversation", ["conversation_id", "epoch"]),
+
+  key_shares: defineTable({ chat_key_id: v.id("chat_keys"), user_id: v.string(), share: v.string() }).index("by_user", ["user_id"]),
+
   messages: defineTable({
     client_id: v.string(), // made by the app, so a retried send cannot duplicate
     conversation_id: v.id("conversations"),
     sender_id: v.string(),
-    kind: v.union(v.literal("text"), v.literal("image"), v.literal("file"), v.literal("voice")),
-    body: v.optional(v.string()),
+    // Everything sent now is "sealed": what it says, and even what it is, only the members can read.
+    kind: v.union(v.literal("sealed"), v.literal("text"), v.literal("image"), v.literal("file"), v.literal("voice")),
+    epoch: v.optional(v.number()),
+    sealed: v.optional(v.string()),
     media_key: v.optional(v.id("_storage")),
+    // Only on messages from before encryption.
+    body: v.optional(v.string()),
     media_name: v.optional(v.string()),
     media_mime: v.optional(v.string()),
     media_size: v.optional(v.number()),
@@ -84,6 +105,7 @@ export default defineSchema({
       v.literal("ringing"), v.literal("active"), v.literal("ended"), v.literal("missed"), v.literal("declined"),
     ),
     meeting_id: v.optional(v.string()),
+    epoch: v.optional(v.number()), // which chat key the sound and picture are encrypted with
     answered_at: v.optional(v.number()),
     ended_at: v.optional(v.number()),
   }).index("by_conversation_status", ["conversation_id", "status"]),

@@ -12,8 +12,10 @@ import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
 import { auth, convex, errorText } from './backend';
 import { CallsContext, isOver, leaveOnServer as leave, RING_MS, type Call, type CallInfo, type Calls, type Join, type StartCall } from './calls-context';
+import { encryptCall } from './call-crypto';
 import { useChats, type Conversation } from './chat';
 import { notice } from './dialogs';
+import { chatKey, withChatKey } from './keys';
 import { useLive, useMe } from './session';
 
 /** `nativeId` is the phone's id for the call; `callId` is our server's. */
@@ -26,6 +28,7 @@ const conversationsRef: { current: Conversation[] | null } = { current: null };
 const rung = new Set<string>();
 const windows = new Set<() => void>();
 let starting = false;
+let stopEncryption: (() => void) | undefined;
 let phoneEvents: { remove: () => void }[] = [];
 
 const watch = (changed: () => void) => {
@@ -54,6 +57,7 @@ const cleanUp = () => {
   const old = currentRef.current?.meeting;
   setCurrent(null);
   old?.leave().catch(() => {});
+  stopEncryption?.();
   // RealtimeKit stops its own notification only while the window that started the call is open.
   NativeModules.RTKHelper?.stopMeetingService?.();
   if (!windows.size) stopPhoneEvents(); // the next window listens again, and gets what it missed
@@ -88,9 +92,16 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const connect = useCallback(
     async (nativeId: string, join: Join) => {
       const stillWanted = () => currentRef.current?.nativeId === nativeId;
+      const conversationId = currentRef.current?.conversationId;
+      if (!conversationId) return;
+      const key = await chatKey(conversationId, join.epoch);
+      if (!stillWanted()) return;
+      const secure = encryptCall(key, join.call_id, me);
+      stopEncryption = secure.stop;
       const client = await initMeeting({ authToken: join.token, defaults: { audio: true, video: join.video } });
       if (!client) throw new Error('Could not connect the call');
       if (!stillWanted()) return void client.leave().catch(() => {});
+      await secure.follow(client);
       update(nativeId, { meeting: client });
 
       const connected = () => {
@@ -116,7 +127,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       if (currentRef.current?.muted) await client.self.disableAudio();
       if (client.participants.joined.size > 0) connected();
     },
-    [initMeeting],
+    [initMeeting, me],
   );
 
   const start = useCallback(
@@ -139,7 +150,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         });
         starting = false;
         router.navigate('/call');
-        const join = await convex.action(api.calls.start, { conversation_id: conversationId, video });
+        const join = await withChatKey(conversationId, ({ epoch }) => convex.action(api.calls.start, { conversation_id: conversationId, video, epoch }));
         const now = currentRef.current as Current | null;
         if (now?.nativeId !== nativeId) return void leaveOnServer(join.call_id); // hung up already
         rung.add(join.call_id);

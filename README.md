@@ -8,7 +8,7 @@ Messaging with voice and video calls for Android, iOS and the browser.
 - **Calls:** Cloudflare RealtimeKit for sound and picture, `expo-callkit-telecom` for ringing on phones
 - **Notifications:** Firebase Cloud Messaging (Android), APNs (iOS)
 
-Messages are encrypted in transit, not end to end: the server can read them.
+Messages, files and calls are end-to-end encrypted: [how it works and what it does not cover](docs/encryption.md). Calls on iOS are refused until the encryption is built there.
 
 ## Set up
 
@@ -37,6 +37,7 @@ The GitHub build reads these repository secrets: `EXPO_PUBLIC_CONVEX_URL`, `EXPO
 ```sh
 npm run typecheck
 npm run lint
+npm run test:crypto    # encryption, needs no server
 npm run test:backend   # uses the Convex dev deployment and removes its test accounts afterwards
 ```
 
@@ -49,4 +50,4 @@ npm run test:backend   # uses the Convex dev deployment and removes its test acc
 Known limits are marked `ponytail:` in the code. Two to know about:
 
 - Everyone who signs up can see every name and photo. That suits a private group, not a public launch.
-- A file's link works for anyone who has it, until the message is deleted.
+- Messages from before encryption was added stay readable on the server.

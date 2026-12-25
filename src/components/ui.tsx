@@ -41,7 +41,7 @@ export function Avatar({ name, image, size = 52, group, online, onDark }: {
   name: string; /** Storage key of the photo. */ image?: string | null; size?: number; group?: boolean; online?: boolean; onDark?: boolean;
 }) {
   const c = useColors();
-  const photo = useFile(image);
+  const photo = useFile(image ? { key: image } : null);
   const tones = onDark ? call.tones : c.tones;
   const [back, front] = tones[[...name].reduce((n, x) => n + x.charCodeAt(0), 0) % tones.length];
   const shape = { width: size, height: size, borderRadius: group ? size * 0.32 : size / 2 };

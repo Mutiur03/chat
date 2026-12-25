@@ -1,6 +1,6 @@
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { Image } from 'expo-image';
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '@/components/icon';
@@ -8,11 +8,12 @@ import { Ruler } from '@/components/ticks';
 import { IconButton, Text } from '@/components/ui';
 import { errorText } from '@/lib/backend';
 import { callTitle, type Call } from '@/lib/calls-context';
-import type { Message } from '@/lib/chat';
+import type { ChatId, Message } from '@/lib/chat';
 import { notice } from '@/lib/dialogs';
 import { clock, duration, fileSize } from '@/lib/format';
 import { openFile } from '@/lib/media';
-import { fetchFile, useFile } from '@/lib/files';
+import { fetchFile, useFile, type FileRef } from '@/lib/files';
+import { readMessage, useKeys, type Readable } from '@/lib/keys';
 import type { Pending } from '@/lib/outbox';
 import { useColors, useWide } from '@/lib/theme';
 
@@ -32,22 +33,34 @@ export function StatusTicks({ status }: { status: 'pending' | 'sent' | 'delivere
   );
 }
 
+/** What a line of the chat says, whether it was sent or still waits here. */
+export const contentOf = (conversation_id: ChatId, item: Item): Readable => {
+  if (item.type === 'sent') return readMessage(conversation_id, item.message);
+  const { kind, body, file } = item.message;
+  return { state: 'ok', kind, body: body ?? undefined, name: file?.name, mime: file?.mime, ms: file?.durationMs };
+};
+
 /** On a computer, people right-click a message instead of holding it. */
 const rightClick = (open: () => void) =>
   Platform.OS === 'web' ? { onContextMenu: (e: { preventDefault: () => void }) => { e.preventDefault(); open(); } } : null;
 
 /** `last` closes a run of messages from one person: it gets the pointed corner, the time and the status. */
-export const MessageBubble = memo(function MessageBubble({ item, mine, sender, status, last, onLongPress, onInfo }: {
-  item: Item; mine: boolean; sender: string | null; status: Status; last: boolean; onLongPress: (item: Item) => void; onInfo?: (id: string) => void;
+export const MessageBubble = memo(function MessageBubble({ conversationId, item, mine, sender, status, last, onLongPress, onInfo }: {
+  conversationId: ChatId; item: Item; mine: boolean; sender: string | null; status: Status; last: boolean; onLongPress: (item: Item) => void; onInfo?: (id: string) => void;
 }) {
   const c = useColors();
   const wide = useWide();
+  useKeys();
   const m = item.message;
+  const read = contentOf(conversationId, item);
   const deleted = item.type === 'sent' && !!item.message.deleted_at;
   const localUri = item.type === 'pending' ? item.message.file?.uri : undefined;
-  const file = item.type === 'sent' ? item.message.media_key : null;
+  const key = item.type === 'sent' ? item.message.media_key : null;
+  const { name, mime, file: secret } = read;
+  const file = useMemo<FileRef | null>(() => (key ? { key, name, mime, secret } : null), [key, name, mime, secret]);
   const failed = item.type === 'pending' ? item.message.error : undefined;
-  const photo = m.kind === 'image' && !deleted;
+  const hidden = !deleted && read.state !== 'ok';
+  const photo = read.kind === 'image' && !deleted;
   const ticks = status && status !== 'failed' && !deleted ? status : null;
 
   return (
@@ -65,31 +78,33 @@ export const MessageBubble = memo(function MessageBubble({ item, mine, sender, s
       >
         {deleted ? (
           <Text color={mine ? c.onMineMuted : c.muted}>Message deleted</Text>
+        ) : hidden ? (
+          <Text color={mine ? c.onMineMuted : c.muted}>{read.state === 'locked' ? 'This device does not have the key for this message.' : 'This message failed a security check, so it is not shown.'}</Text>
         ) : photo ? (
           <ImageBody file={file} localUri={localUri} />
-        ) : m.kind === 'voice' ? (
-          <VoiceBody mine={mine} file={file} localUri={localUri} ms={(item.type === 'sent' ? item.message.media_duration_ms : item.message.file?.durationMs) ?? 0} />
-        ) : m.kind === 'file' ? (
+        ) : read.kind === 'voice' ? (
+          <VoiceBody mine={mine} file={file} localUri={localUri} ms={read.ms ?? 0} />
+        ) : read.kind === 'file' ? (
           <FileBody
             mine={mine}
             file={file}
-            name={(item.type === 'sent' ? item.message.media_name : item.message.file?.name) ?? 'File'}
+            name={name || 'File'}
             localUri={localUri}
-            mime={(item.type === 'sent' ? item.message.media_mime : item.message.file?.mime) ?? null}
-            size={item.type === 'sent' ? item.message.media_size : null}
+            mime={mime ?? null}
+            size={read.size ?? null}
           />
         ) : (
-          <Text selectable={false} color={mine ? c.onMine : c.text}>{m.body}</Text>
+          <Text selectable={false} color={mine ? c.onMine : c.text}>{read.body}</Text>
         )}
       </Pressable>
       {failed ? <Text size={13} color={c.danger} style={styles.meta}>Not sent. {failed} Tap for options.</Text>
         : last ? (
           <Pressable
-            accessibilityRole={ticks && onInfo ? 'button' : undefined} accessibilityLabel={`${ticks ? `${STATUS[ticks]}, ` : ''}${clock(m.created_at)}`}
+            accessibilityRole={ticks && onInfo ? 'button' : undefined} accessibilityLabel={`${ticks ? `${STATUS[ticks]}, ` : ''}${clock(m.created_at)}${read.warning && !deleted ? `, ${read.warning}` : ''}`}
             disabled={!ticks || ticks === 'pending' || !onInfo} hitSlop={8} onPress={() => onInfo?.(m.id)}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, paddingVertical: 2 }}
           >
-            <Text size={13} color={c.muted} style={{ fontVariant: ['tabular-nums'] }}>{clock(m.created_at)}</Text>
+            <Text size={13} color={c.muted} style={{ fontVariant: ['tabular-nums'] }}>{clock(m.created_at)}{read.warning && !deleted ? ` · ${read.warning}` : ''}</Text>
             {ticks ? <StatusTicks status={ticks} /> : null}
           </Pressable>
         ) : null}
@@ -128,7 +143,7 @@ export function CallBubble({ call, mine, sender, onPress }: { call: Call; mine: 
   );
 }
 
-function ImageBody({ file, localUri }: { file: string | null; localUri?: string }) {
+function ImageBody({ file, localUri }: { file: FileRef | null; localUri?: string }) {
   const c = useColors();
   const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
@@ -154,7 +169,7 @@ function ImageBody({ file, localUri }: { file: string | null; localUri?: string 
   );
 }
 
-function VoiceBody({ mine, file, localUri, ms }: { mine: boolean; file: string | null; localUri?: string; ms: number }) {
+function VoiceBody({ mine, file, localUri, ms }: { mine: boolean; file: FileRef | null; localUri?: string; ms: number }) {
   const c = useColors();
   const player = useAudioPlayer(null);
   const status = useAudioPlayerStatus(player);
@@ -172,7 +187,7 @@ function VoiceBody({ mine, file, localUri, ms }: { mine: boolean; file: string |
     try {
       if (status.playing) return player.pause();
       if (!loaded) {
-        player.replace({ uri: localUri ?? (await fetchFile(file!, Platform.OS === 'web' ? 'voice.webm' : 'voice.m4a')) });
+        player.replace({ uri: localUri ?? (await fetchFile({ ...file!, name: Platform.OS === 'web' ? 'voice.webm' : 'voice.m4a' })) });
         setLoaded(true);
       }
       player.play();
@@ -194,14 +209,14 @@ function VoiceBody({ mine, file, localUri, ms }: { mine: boolean; file: string |
   );
 }
 
-function FileBody({ mine, file, localUri, name, mime, size }: { mine: boolean; file: string | null; localUri?: string; name: string; mime: string | null; size: number | null }) {
+function FileBody({ mine, file, localUri, name, mime, size }: { mine: boolean; file: FileRef | null; localUri?: string; name: string; mime: string | null; size: number | null }) {
   const c = useColors();
   const [busy, setBusy] = useState(false);
   const tint = mine ? c.onMine : c.accent;
   const dot = name.lastIndexOf('.');
   const ending = dot > 0 && name.length - dot <= 6 ? name.slice(dot + 1).toUpperCase() : '';
   const isPicture = !!mime?.startsWith('image/');
-  const copy = useFile(isPicture && !localUri ? file : null, name);
+  const copy = useFile(isPicture && !localUri ? file : null);
   const picture = isPicture ? (localUri ?? copy) : null;
   const detail = [ending || 'File', fileSize(size)].filter(Boolean).join(' · ');
   return (
@@ -212,7 +227,7 @@ function FileBody({ mine, file, localUri, name, mime, size }: { mine: boolean; f
       onPress={async () => {
         setBusy(true);
         try {
-          await openFile(file!, name, mime);
+          await openFile({ ...file!, name });
         } catch (e) {
           notice('Could not open file', errorText(e));
         } finally {

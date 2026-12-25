@@ -48,6 +48,12 @@ export default function CallScreen() {
           <Text accessibilityLiveRegion={connected ? 'none' : 'polite'} size={18} color={look.muted} style={styles.time}>{status}</Text>
         </View>
       ) : null}
+      {shown === 'dial' && connected ? (
+        <View style={{ position: 'absolute', top: insets.top + 20, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6 }}>
+          <Icon name="lock" size={14} color={look.muted} />
+          <Text size={14} color={look.muted}>End-to-end encrypted</Text>
+        </View>
+      ) : null}
       <View style={{ position: 'absolute', top: insets.top + 8, left: 8, right: 8, flexDirection: 'row', alignItems: 'center' }}>
         <IconButton icon="down" label="Back to chats" color={look.text} back={onVideo} onPress={close} />
         <View style={{ flex: 1, alignItems: 'center' }}>

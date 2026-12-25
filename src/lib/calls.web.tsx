@@ -9,8 +9,10 @@ import { Avatar, Button, Text } from '@/components/ui';
 import { api } from '../../convex/_generated/api';
 import { convex, errorText } from './backend';
 import { CallsContext, isOver, leaveOnServer, RING_MS, type Call, type CallInfo, type Calls, type Join, type StartCall } from './calls-context';
+import { encryptCall } from './call-crypto';
 import { useChats } from './chat';
 import { notice } from './dialogs';
+import { chatKey, withChatKey } from './keys';
 import { useLive, useMe } from './session';
 import { call as look } from './theme';
 
@@ -24,6 +26,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const [meeting, setMeeting] = useState<RealtimeKitClient>();
   const currentRef = useRef<CallInfo | null>(null);
   const meetingRef = useRef<RealtimeKitClient>(undefined);
+  const secureRef = useRef<ReturnType<typeof encryptCall>>(undefined);
   /** Goes up whenever a call starts or ends, so slow steps can tell they are out of date. */
   const attempt = useRef(0);
   const rung = useRef(new Set<string>());
@@ -46,6 +49,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     setMeeting(undefined);
     setCurrent(null);
     old?.leave().catch(() => {});
+    secureRef.current?.stop();
     if (call.callId) leaveOnServer(call.callId);
   }, [setCurrent]);
 
@@ -61,8 +65,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
         if (stale()) return void leaveOnServer(join.call_id);
         rung.current.add(join.call_id);
         update({ callId: join.call_id, phase });
+        const key = await chatKey(info.conversationId, join.epoch);
+        if (stale()) return;
+        const secure = (secureRef.current = encryptCall(key, join.call_id, me));
         const client = await RealtimeKitClient.init({ authToken: join.token, defaults: { audio: true, video: info.video } });
         if (stale()) return void client.leave().catch(() => {});
+        await secure.follow(client);
         const connected = () => {
           if (!stale() && currentRef.current?.phase !== 'connected') update({ phase: 'connected', connectedAt: Date.now() });
         };
@@ -91,7 +99,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         notice('Call failed', errorText(e));
       }
     },
-    [hangUp, setCurrent, update],
+    [hangUp, me, setCurrent, update],
   );
 
   // Nobody answered.
@@ -129,7 +137,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       meeting,
       hangUp,
       start: (info) =>
-        run(info, () => convex.action(api.calls.start, { conversation_id: info.conversationId, video: info.video }), 'ringing'),
+        run(info, () => withChatKey(info.conversationId, ({ epoch }) => convex.action(api.calls.start, { conversation_id: info.conversationId, video: info.video, epoch })), 'ringing'),
       toggleMute: () => {
         (async () => {
           const muted = !current?.muted;

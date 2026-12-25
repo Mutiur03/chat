@@ -1,21 +1,26 @@
 import { router, usePathname } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, FlatList, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, View } from 'react-native';
 import { StatusTicks } from '@/components/message-bubble';
+import { Icon } from '@/components/icon';
 import { Avatar, Button, Empty, IconButton, Row, SearchField, TabTitle, Text } from '@/components/ui';
 import { callTitle } from '@/lib/calls-context';
 import { useChats, type Conversation } from '@/lib/chat';
 import { shortWhen } from '@/lib/format';
-import { useMe } from '@/lib/session';
+import { codeSeen, readMessage, useKeys } from '@/lib/keys';
+import { useMe, useReady } from '@/lib/session';
 import { goTo } from '@/lib/nav';
 import { useColors, useWide } from '@/lib/theme';
 
 const LABELS: Record<string, string> = { image: 'Photo', voice: 'Voice message', file: 'File' };
 function preview(x: Conversation, me: string) {
   if (x.last_call) return callTitle(x.last_call, x.last_call.caller_id === me);
-  if (!x.last_kind) return 'No messages yet';
-  const text = x.last_deleted ? 'Message deleted' : (LABELS[x.last_kind] ?? x.last_body ?? '');
-  return x.last_sender_id === me && !x.last_status ? `You: ${text}` : text;
+  const m = x.last_message;
+  if (!m) return 'No messages yet';
+  const read = readMessage(x.id, m);
+  const text = m.deleted_at ? 'Message deleted' : read.state !== 'ok' ? 'Encrypted message' : (LABELS[read.kind!] ?? read.body?.slice(0, 200) ?? '');
+  const line = read.warning ? `${read.warning}: ${text}` : text;
+  return m.sender_id === me && !x.last_status ? `You: ${line}` : line;
 }
 
 export function ChatList() {
@@ -23,6 +28,8 @@ export function ChatList() {
   const wide = useWide();
   const path = usePathname();
   const me = useMe();
+  const ready = useReady();
+  useKeys();
   const { conversations, online } = useChats();
   const [search, setSearch] = useState('');
   const query = search.trim().toLowerCase();
@@ -40,7 +47,10 @@ export function ChatList() {
           contentContainerStyle={{ flexGrow: 1 }}
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
-            conversations.length ? <SearchField label="Search chats" value={search} onChangeText={setSearch} /> : undefined
+            <>
+              {conversations.length ? <SearchField label="Search chats" value={search} onChangeText={setSearch} /> : null}
+              {ready && !codeSeen() ? <SaveCode /> : null}
+            </>
           }
           ListEmptyComponent={
             query ? (
@@ -77,5 +87,25 @@ export function ChatList() {
         />
       )}
     </View>
+  );
+}
+
+/** Until the recovery code was opened once: losing the only device before that loses every message. */
+function SaveCode() {
+  const c = useColors();
+  return (
+    <Pressable
+      accessibilityRole="button" onPress={() => router.push('/recovery')}
+      style={({ pressed }) => ({
+        flexDirection: 'row', alignItems: 'center', gap: 14, marginHorizontal: 20, marginBottom: 10, marginTop: 4, padding: 16, borderRadius: 22,
+        backgroundColor: c.card, opacity: pressed ? 0.7 : 1,
+      })}
+    >
+      <Icon name="lock" size={22} color={c.accent} />
+      <View style={{ flex: 1 }}>
+        <Text size={16} weight={600}>Save your recovery code</Text>
+        <Text size={15} color={c.muted}>Without it, your messages are lost if you lose this device.</Text>
+      </View>
+    </Pressable>
   );
 }

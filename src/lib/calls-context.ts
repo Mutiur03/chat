@@ -32,7 +32,7 @@ export type Calls = {
 };
 
 export type Call = FunctionReturnType<typeof api.calls.mine>[number];
-export type Join = FunctionReturnType<typeof api.calls.start>;
+export type Join = FunctionReturnType<typeof api.calls.join>;
 export const RING_MS = 45_000; // same as the timeouts in app.config.ts
 export const isOver = (call: Call) => call.status !== 'ringing' && call.status !== 'active';
 /** What a call is called in a chat. `mine` means I was the one calling. */

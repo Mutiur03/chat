@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { devicesOf, dmBlocked, membership, membersOf, refuse, requireUser, userByUid, viewer } from "./lib";
+import { devicesOf, dmBlocked, isFresh, membership, membersOf, refuse, requireUser, STALE_KEY, userByUid, viewer } from "./lib";
 
 const HOUR = 3600_000;
 const RING_LIMIT = 60_000; // the apps stop ringing after 45 seconds by themselves
@@ -69,12 +69,14 @@ export const live = query({
   },
 });
 
-type Session = { call_id: Id<"calls">; token: string; video: boolean };
+type Session = { call_id: Id<"calls">; token: string; video: boolean; epoch: number };
 
 export const start = action({
-  args: { conversation_id: v.id("conversations"), video: v.boolean() },
-  handler: async (ctx, args): Promise<Session> => {
-    const { call_id, created } = await ctx.runMutation(internal.calls.begin, args);
+  args: { conversation_id: v.id("conversations"), video: v.boolean(), epoch: v.number() },
+  handler: async (ctx, args): Promise<Session | typeof STALE_KEY> => {
+    const begun = await ctx.runMutation(internal.calls.begin, args);
+    if (begun === STALE_KEY) return begun;
+    const { call_id, created } = begun;
     if (!created) return connect(ctx, call_id); // someone is already calling here
     try {
       const meeting = await realtimeKit("/meetings", { title: `call ${call_id}` });
@@ -96,13 +98,13 @@ export const join = action({
 
 /** Marks the caller of this function as in the call and returns what their app needs to connect. */
 async function connect(ctx: ActionCtx, call_id: Id<"calls">): Promise<Session> {
-  const { meeting_id, video, uid, name } = await ctx.runMutation(internal.calls.enter, { call_id });
+  const { meeting_id, video, epoch, uid, name } = await ctx.runMutation(internal.calls.enter, { call_id });
   const participant = await realtimeKit(`/meetings/${meeting_id}/participants`, {
     name,
     custom_participant_id: uid,
     preset_name: process.env.REALTIMEKIT_PRESET ?? "group_call_participant",
   });
-  return { call_id, token: participant.token, video };
+  return { call_id, token: participant.token, video, epoch };
 }
 
 async function realtimeKit(path: string, body: unknown) {
@@ -134,8 +136,8 @@ async function end(ctx: MutationCtx, c: Doc<"calls">, status: "ended" | "missed"
 // Mutations run one after the other on the same rows, so two people calling each other at once
 // end up in the same call.
 export const begin = internalMutation({
-  args: { conversation_id: v.id("conversations"), video: v.boolean() },
-  handler: async (ctx, { conversation_id, video }) => {
+  args: { conversation_id: v.id("conversations"), video: v.boolean(), epoch: v.number() },
+  handler: async (ctx, { conversation_id, video, epoch }) => {
     const uid = await requireUser(ctx);
     const conversation = await ctx.db.get(conversation_id);
     if (!conversation || !(await membership(ctx, conversation_id, uid))) throw refuse("Not a member of this chat");
@@ -149,7 +151,8 @@ export const begin = internalMutation({
       if (!stale && !(conversation.kind === "dm" && old.caller_id === uid)) return { call_id: old._id, created: false };
       await end(ctx, old, old.answered_at ? "ended" : "missed", uid);
     }
-    const call_id = await ctx.db.insert("calls", { conversation_id, caller_id: uid, video, status: "ringing" });
+    if (!(await isFresh(ctx, conversation_id, epoch))) return STALE_KEY;
+    const call_id = await ctx.db.insert("calls", { conversation_id, caller_id: uid, video, status: "ringing", epoch });
     for (const { user_id } of await membersOf(ctx, conversation_id)) {
       await ctx.db.insert("call_members", { call_id, user_id, joined_at: user_id === uid ? Date.now() : undefined });
     }
@@ -170,12 +173,12 @@ export const enter = internalMutation({
     const c = await ctx.db.get(call_id);
     if (!c || !(await membership(ctx, c.conversation_id, uid))) throw refuse("Call not found");
     if (over(c)) throw refuse("This call has ended");
-    if (!c.meeting_id) throw refuse("The call is still starting, try again");
+    if (!c.meeting_id || c.epoch === undefined) throw refuse("The call is still starting, try again");
     const row = await inCall(ctx, call_id, uid);
     if (row) await ctx.db.patch(row._id, { joined_at: Date.now(), left_at: undefined });
     else await ctx.db.insert("call_members", { call_id, user_id: uid, joined_at: Date.now() });
     if (uid !== c.caller_id) await ctx.db.patch(call_id, { status: "active", answered_at: c.answered_at ?? Date.now() });
-    return { meeting_id: c.meeting_id, video: c.video, uid, name: (await userByUid(ctx, uid))!.name };
+    return { meeting_id: c.meeting_id, video: c.video, epoch: c.epoch, uid, name: (await userByUid(ctx, uid))!.name };
   },
 });
 

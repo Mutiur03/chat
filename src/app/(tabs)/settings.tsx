@@ -1,22 +1,22 @@
-import { signOut } from 'firebase/auth';
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Action, Avatar, Button, Card, ErrorText, Field, TabTitle, Text } from '@/components/ui';
-import { auth, convex, errorText } from '@/lib/backend';
+import { convex, errorText } from '@/lib/backend';
 import { useCalls } from '@/lib/calls-context';
-import { clearCache } from '@/lib/cache';
-import { clearFiles } from '@/lib/files';
-import { confirm } from '@/lib/dialogs';
-import { pickImage, upload } from '@/lib/media';
-import { clearOutbox } from '@/lib/outbox';
+import { confirm, notice } from '@/lib/dialogs';
+import { codeSeen } from '@/lib/keys';
+import { pickImage, uploadPhoto } from '@/lib/media';
 import { unregisterPush } from '@/lib/push';
-import { useLive, useSession } from '@/lib/session';
+import { useLive, useReady, useSession } from '@/lib/session';
+import { wipeAndSignOut } from '@/lib/sign-out';
 import { useColors } from '@/lib/theme';
 import { api } from '../../../convex/_generated/api';
 
 export default function Settings() {
   const c = useColors();
   const { user } = useSession();
+  const ready = useReady();
   const profile = useLive(api.users.me, {});
   const { hangUp } = useCalls();
   const [draft, setDraft] = useState<string | null>(null);
@@ -35,12 +35,19 @@ export default function Settings() {
       setBusy(null);
     }
   }
-  const wipeAndSignOut = async () => {
+  const leave = async () => {
     hangUp();
-    clearOutbox();
-    await signOut(auth);
-    clearCache();
-    clearFiles();
+    await wipeAndSignOut();
+  };
+  const askSignOut = () => {
+    if (ready && !codeSeen()) {
+      notice('Save your recovery code first', 'Without it you cannot read your messages when you sign in again.');
+      return router.push('/recovery');
+    }
+    confirm('Sign out?', 'You need your recovery code to read your messages when you sign in again. Messages that have not been sent yet will be lost.', 'Sign out', () => run('account', async () => {
+      await unregisterPush();
+      await leave();
+    }));
   };
 
   return (
@@ -58,7 +65,7 @@ export default function Settings() {
         onPress={() =>
           run('photo', async () => {
             const image = await pickImage('library', true);
-            if (image) await convex.mutation(api.users.update, { avatar_key: await upload(image) });
+            if (image) await convex.mutation(api.users.update, { avatar_key: await uploadPhoto(image) });
           })
         }
       >
@@ -81,13 +88,8 @@ export default function Settings() {
       ) : null}
       {error ? <View style={{ paddingHorizontal: 32 }}><ErrorText>{error}</ErrorText></View> : null}
       <Card>
-        <Action
-          icon="leave" title="Sign out" disabled={!!busy}
-          onPress={() => confirm('Sign out?', 'Messages that have not been sent yet will be lost.', 'Sign out', () => run('account', async () => {
-            await unregisterPush();
-            await wipeAndSignOut();
-          }))}
-        />
+        <Action icon="lock" title="Recovery code" disabled={!ready} onPress={() => router.push('/recovery')} />
+        <Action icon="leave" title="Sign out" disabled={!!busy} onPress={askSignOut} />
         <Action
           icon="trash" color={c.danger} title="Delete account" disabled={!!busy || !profile} // opening the profile after a delete would bring it back
           onPress={() => confirm(
@@ -96,7 +98,7 @@ export default function Settings() {
             'Delete',
             () => run('account', async () => {
               await convex.action(api.users.deleteAccount, {});
-              await wipeAndSignOut();
+              await leave();
             }),
           )}
         />

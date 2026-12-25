@@ -1,9 +1,13 @@
 import 'expo-sqlite/localStorage/install';
 import { ConvexReactClient } from 'convex/react';
 import { ConvexError } from 'convex/values';
+import { getRandomValues } from 'expo-crypto';
 import { FirebaseError, initializeApp } from 'firebase/app';
 import * as FirebaseAuth from 'firebase/auth';
 import { Platform } from 'react-native';
+
+// Hermes has no crypto object. This is the phone's own secure random source.
+if (!globalThis.crypto?.getRandomValues) Object.assign(globalThis, { crypto: { ...globalThis.crypto, getRandomValues } });
 
 const url = process.env.EXPO_PUBLIC_CONVEX_URL;
 const apiKey = process.env.EXPO_PUBLIC_FIREBASE_API_KEY;

@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { StyleSheet } from 'react-native';
 import { CallTiles, type CallMode } from '@/components/call-tiles';
 import { useCalls } from '@/lib/calls-context';
+import { useMembers, type ChatId } from '@/lib/chat';
 
 function Video({ track, mirror, onTop }: { track: unknown; mirror?: boolean; onTop?: boolean }) {
   const url = useMemo(() => {
@@ -14,7 +15,9 @@ function Video({ track, mirror, onTop }: { track: unknown; mirror?: boolean; onT
   return <RTCView streamURL={url} objectFit="cover" mirror={mirror} zOrder={onTop ? 1 : 0} style={StyleSheet.absoluteFill} />;
 }
 
-function Tiles({ onMode }: { onMode: (mode: CallMode) => void }) {
+function Tiles({ chat, onMode }: { chat: ChatId; onMode: (mode: CallMode) => void }) {
+  // Not the names the call service gives: the keys belong to these.
+  const names = new Map(useMembers(chat).map((m) => [m.user_id, m.name]));
   const joined = useRealtimeKitSelector((m) => m.participants.joined);
   const videoOn = useRealtimeKitSelector((m) => m.self.videoEnabled);
   const audioOn = useRealtimeKitSelector((m) => m.self.audioEnabled);
@@ -26,13 +29,13 @@ function Tiles({ onMode }: { onMode: (mode: CallMode) => void }) {
       muted={!audioOn}
       mine={videoOn && myTrack ? <Video track={myTrack} mirror={facing !== 'environment'} onTop /> : null}
       people={joined.toArray().map((p) => ({
-        id: p.id, name: p.name, muted: !p.audioEnabled, video: p.videoEnabled && p.videoTrack ? <Video track={p.videoTrack} /> : null,
+        id: p.id, name: names.get(p.customParticipantId ?? '') ?? 'Unknown', muted: !p.audioEnabled, video: p.videoEnabled && p.videoTrack ? <Video track={p.videoTrack} /> : null,
       }))}
     />
   );
 }
 
 export function CallMedia({ onMode }: { onMode: (mode: CallMode) => void }) {
-  const { meeting } = useCalls();
-  return meeting ? <RealtimeKitProvider value={meeting}><Tiles onMode={onMode} /></RealtimeKitProvider> : null;
+  const { meeting, current } = useCalls();
+  return meeting && current ? <RealtimeKitProvider value={meeting}><Tiles chat={current.conversationId} onMode={onMode} /></RealtimeKitProvider> : null;
 }

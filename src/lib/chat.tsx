@@ -7,6 +7,7 @@ import type { Id } from '../../convex/_generated/dataModel';
 import { convex } from './backend';
 import type { Call } from './calls-context';
 import { readCache, writeCache } from './cache';
+import { absorb, notePeople } from './keys';
 import { pauseOutbox, resumeOutbox } from './outbox';
 import { useLive, useMe, useReady } from './session';
 
@@ -40,9 +41,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const presence = useLive(api.users.presence, {});
   const [now, setNow] = useState(() => Date.now());
 
+  const keys = useLive(api.keys.mine, {});
+  useEffect(() => {
+    if (keys) absorb(keys);
+  }, [keys]);
+
   // Whatever others sent has now reached this phone. Runs again for each newer message.
-  // A server without delivery ticks sends no last_status, and has no markDelivered either.
-  const newest = Math.max(0, ...(live ?? []).filter((x) => x.last_status !== undefined && x.last_sender_id !== me).map((x) => x.last_message_at));
+  const newest = Math.max(0, ...(live ?? []).filter((x) => x.last_message && x.last_message.sender_id !== me).map((x) => x.last_message_at));
   useEffect(() => {
     if (ready && newest) convex.mutation(api.conversations.markDelivered, {}).catch(() => {});
   }, [ready, newest]);
@@ -110,8 +115,13 @@ export const useCallHistory = (conversation_id: ChatId) =>
   useSaved(`calls:${conversation_id}`, useLive(api.calls.history, { conversation_id })) ?? NO_CALLS;
 
 const NOBODY: Member[] = [];
-export const useMembers = (conversation_id: ChatId) =>
-  useSaved(`members:${conversation_id}`, useLive(api.conversations.members, { conversation_id })) ?? NOBODY;
+export function useMembers(conversation_id: ChatId) {
+  const live = useLive(api.conversations.members, { conversation_id });
+  useEffect(() => {
+    if (live) notePeople(live);
+  }, [live]);
+  return useSaved(`members:${conversation_id}`, live) ?? NOBODY;
+}
 
 const TYPING_MS = 6000;
 

@@ -10,8 +10,9 @@ export const ensure = mutation({
   handler: async (ctx, { name }) => {
     const uid = (await ctx.auth.getUserIdentity())?.subject;
     if (!uid) throw refuse("Not signed in");
-    if (await userByUid(ctx, uid)) return;
-    await ctx.db.insert("users", { uid, name: name?.trim().slice(0, 60) || "New user" });
+    const user = await userByUid(ctx, uid);
+    if (!user) await ctx.db.insert("users", { uid, name: name?.trim().slice(0, 60) || "New user" });
+    return { public_key: user?.public_key ?? null };
   },
 });
 
@@ -144,7 +145,7 @@ export const purge = internalMutation({
     const user = await userByUid(ctx, uid);
     if (user?.avatar_key) await ctx.storage.delete(user.avatar_key);
     if (user) await ctx.db.delete(user._id);
-    for (const table of ["presence", "devices", "typing", "call_members", "receipts"] as const) {
+    for (const table of ["presence", "devices", "typing", "call_members", "receipts", "key_shares"] as const) {
       const rows = await ctx.db.query(table).withIndex("by_user", (q) => q.eq("user_id", uid)).collect();
       for (const row of rows) await ctx.db.delete(row._id);
     }

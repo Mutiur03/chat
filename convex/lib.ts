@@ -46,6 +46,51 @@ export async function receive(ctx: MutationCtx, my: Doc<"members">, kind: "deliv
   if (kind === "seen") await setOnline(ctx, user_id, true); // nobody reads while offline
 }
 
+/** A message as the apps get it. */
+export const messageForApp = (m: Doc<"messages">) => ({
+  id: m.client_id,
+  sender_id: m.sender_id,
+  kind: m.kind,
+  epoch: m.epoch ?? null,
+  sealed: m.sealed ?? null,
+  body: m.body ?? null,
+  media_key: m.media_key ?? null,
+  media_name: m.media_name ?? null,
+  media_mime: m.media_mime ?? null,
+  media_size: m.media_size ?? null,
+  media_duration_ms: m.media_duration_ms ?? null,
+  created_at: m._creationTime,
+  deleted_at: m.deleted_at ?? null,
+});
+
+/** The messages this member may see: those from after they joined. */
+export const visibleMessages = (ctx: QueryCtx, my: Doc<"members">) =>
+  ctx.db.query("messages").withIndex("by_conversation", (q) => q.eq("conversation_id", my.conversation_id).gt("_creationTime", my._creationTime));
+
+export const latestKey = (ctx: QueryCtx, conversation: Id<"conversations">) =>
+  ctx.db.query("chat_keys").withIndex("by_conversation", (q) => q.eq("conversation_id", conversation)).order("desc").first();
+
+/** Everyone in the chat now, with the key to lock things for them. */
+export const peopleOf = async (ctx: QueryCtx, conversation: Id<"conversations">) =>
+  Promise.all((await membersOf(ctx, conversation)).map(async ({ user_id }) => {
+    const user = await userByUid(ctx, user_id);
+    return { user_id, name: user?.name ?? "Deleted account", public_key: user?.public_key ?? null };
+  }));
+
+type Roster = Doc<"chat_keys">["roster"];
+/** True when a key was locked for exactly the people who are in the chat now, with their present keys. */
+export function fits(roster: Roster, people: { user_id: string; public_key: string | null }[]) {
+  const now = people.filter((p) => p.public_key);
+  return now.length === roster.length && now.every((p) => roster.some((r) => r.user_id === p.user_id && r.public_key === p.public_key));
+}
+
+/** The answer when a chat key is out of date. The app then makes a new one and tries again. */
+export const STALE_KEY = "STALE_KEY" as const;
+export async function isFresh(ctx: QueryCtx, conversation: Id<"conversations">, epoch: number) {
+  const key = await latestKey(ctx, conversation);
+  return key?.epoch === epoch && fits(key.roster, await peopleOf(ctx, conversation));
+}
+
 const blocks = (ctx: QueryCtx, a: string, b: string) =>
   ctx.db.query("blocks").withIndex("by_pair", (q) => q.eq("blocker_id", a).eq("blocked_id", b)).unique();
 
@@ -62,7 +107,7 @@ export function cleanText(value: string, max: number, what: string) {
   return text;
 }
 
-export const MAX_BYTES = 50 * 1024 * 1024;
+export const MAX_BYTES = 51 * 1024 * 1024; // 50 MB of file, and what encryption adds
 /** Checks a finished upload. One file belongs to one message or profile, so deleting that never breaks another. */
 export async function claimFile(ctx: MutationCtx, key: Id<"_storage">) {
   const file = await ctx.db.system.get(key);

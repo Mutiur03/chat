@@ -6,13 +6,15 @@ import { AppState, FlatList, KeyboardAvoidingView, Pressable, View } from 'react
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CallPill } from '@/components/call-bar';
 import { Composer } from '@/components/composer';
-import { CallBubble, MessageBubble, type Item } from '@/components/message-bubble';
+import { CallBubble, contentOf, MessageBubble, type Item } from '@/components/message-bubble';
+import { Icon } from '@/components/icon';
 import { Avatar, Button, IconButton, Text } from '@/components/ui';
 import { convex, errorText } from '@/lib/backend';
 import { useCalls, type Call } from '@/lib/calls-context';
 import { useCallHistory, useChats, useMembers, useMessages, useTyping, type ChatId } from '@/lib/chat';
 import { choose, notice, type Choice } from '@/lib/dialogs';
 import { dayLabel, lastSeen } from '@/lib/format';
+import { joinedOf, pinOf, readersOf, useKeys } from '@/lib/keys';
 import { discard, retry, useOutbox } from '@/lib/outbox';
 import { setOpenConversation } from '@/lib/push';
 import { useLive, useMe, useReady } from '@/lib/session';
@@ -25,7 +27,8 @@ export default function Chat() {
 }
 
 /** A line of the chat. A call has the same three fields a message is placed by. */
-type Line = Item | { type: 'call'; call: Call; message: { id: string; sender_id: string; created_at: number } };
+type Place = { id: string; sender_id: string; created_at: number };
+type Line = Item | { type: 'call'; call: Call; message: Place } | { type: 'note'; text: string; message: Place };
 const RUN_MS = 5 * 60_000;
 
 const openInfo = (id: string) => router.push({ pathname: '/message/[id]', params: { id } });
@@ -56,6 +59,7 @@ function ChatScreen({ id }: { id: ChatId }) {
   const { typing, sendTyping } = useTyping(id);
   const outbox = useOutbox();
   const { start, current } = useCalls();
+  useKeys();
   const focused = useIsFocused();
   const appActive = useAppActive();
   const watching = focused && appActive;
@@ -78,17 +82,27 @@ function ChatScreen({ id }: { id: ChatId }) {
     const pending = outbox.filter((p) => p.conversation_id === id && !sent.has(p.id)).reverse();
     // Older calls wait until the messages around them are loaded.
     const from = complete ? 0 : (messages.at(-1)?.created_at ?? 0);
-    return [
+    const lines = [
       ...pending.map((message): Line => ({ type: 'pending', message })),
       ...[
         ...messages.map((message): Line => ({ type: 'sent', message })),
         ...calls.filter((x) => x.created_at >= from).map((call): Line => ({ type: 'call', call, message: { id: call.id, sender_id: call.caller_id, created_at: call.created_at } })),
       ].sort((a, b) => b.message.created_at - a.message.created_at),
     ];
+    // Says from where on the chat is encrypted.
+    const open = lines.findIndex((x) => x.type === 'sent' && x.message.kind !== 'sealed');
+    const note = (text: string, created_at: number): Line => ({ type: 'note', text, message: { id: 'note', sender_id: '', created_at } });
+    if (open > 0) lines.splice(open, 0, note('From here on, only the people in this chat can read messages and listen to calls. Not even we can.', lines[open].message.created_at));
+    else if (open < 0 && complete) lines.push(note('Messages and calls are end-to-end encrypted. Only the people in this chat can read or listen to them, not even we can.', 0));
+    return lines;
   }, [messages, complete, calls, outbox, id]);
   const names = useMemo(() => new Map(members.map((m) => [m.user_id, m.name])), [members]);
   // A tick counts once it is true for every other person.
   const others = members.filter((m) => m.user_id !== me);
+  // Also those the server leaves out of its list: what counts is who has the key.
+  const nameOf = (x: string) => names.get(x) ?? 'Someone who is not on the member list';
+  const newCode = [...new Set([...others.map((m) => m.user_id), ...readersOf(id)])].find((x) => x !== me && pinOf(x)?.changed);
+  const joined = joinedOf(id);
   const readUpTo = others.length ? Math.min(...others.map((m) => m.last_read_at)) : 0;
   const deliveredUpTo = others.length ? Math.min(...others.map((m) => m.last_delivered_at ?? 0)) : 0;
   // Missing in a copy saved by an older version of the app.
@@ -105,8 +119,9 @@ function ChatScreen({ id }: { id: ChatId }) {
     }
     const m = item.message;
     if (m.deleted_at) return;
+    const read = contentOf(id, item);
     const choices: Choice[] = [];
-    if (m.body) choices.push({ text: 'Copy', icon: 'copy', onPress: () => void Clipboard.setStringAsync(m.body!) });
+    if (read.body) choices.push({ text: 'Copy', icon: 'copy', onPress: () => void Clipboard.setStringAsync(read.body!) });
     if (m.sender_id === me) {
       if (hasReceipts) choices.push({ text: 'Message info', icon: 'info', onPress: () => openInfo(m.id) });
       choices.push({
@@ -114,8 +129,8 @@ function ChatScreen({ id }: { id: ChatId }) {
         onPress: () => void convex.mutation(api.messages.remove, { id: m.id }).catch((e) => notice('Could not delete', errorText(e))),
       });
     }
-    if (choices.length) choose(m.body ?? { image: 'Photo', voice: 'Voice message', file: m.media_name ?? 'File' }[m.kind as string] ?? 'Message', choices);
-  }, [me, hasReceipts]);
+    if (choices.length) choose(read.body ?? { image: 'Photo', voice: 'Voice message', file: read.name ?? 'File' }[read.kind as string] ?? 'Message', choices);
+  }, [id, me, hasReceipts]);
 
   const otherSeenAt = seenAt.get(conversation?.other_id ?? '');
   const typingNames = typing.map((x) => names.get(x) ?? 'Someone');
@@ -165,6 +180,24 @@ function ChatScreen({ id }: { id: ChatId }) {
           <Button kind="callLight" title="Join" style={{ minHeight: 44, paddingHorizontal: 20 }} onPress={() => call(false)} />
         </View>
       ) : null}
+      {newCode ? (
+        <Pressable
+          accessibilityRole="button" onPress={() => router.push({ pathname: '/security/[id]', params: { id: newCode, name: nameOf(newCode) } })}
+          style={{ marginHorizontal: 16, marginTop: 4, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 22, backgroundColor: c.card, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+        >
+          <Icon name="lock" size={20} color={c.accent} />
+          <Text size={15} style={{ flex: 1 }}>{names.has(newCode) ? `${names.get(newCode)}’s security code changed. Tap to check it.` : 'The security code of someone who is not on the member list changed. Tap to check it.'}</Text>
+        </Pressable>
+      ) : null}
+      {joined.length ? (
+        <Pressable
+          accessibilityRole="button" onPress={() => router.push(`/info/${id}`)}
+          style={{ marginHorizontal: 16, marginTop: 4, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 22, backgroundColor: c.card, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+        >
+          <Icon name="lock" size={20} color={c.accent} />
+          <Text size={15} style={{ flex: 1 }}>{`${joined.map(nameOf).join(', ')} joined and can read new messages. Tap to see everyone.`}</Text>
+        </Pressable>
+      ) : null}
       <FlatList
         inverted
         data={items}
@@ -176,6 +209,14 @@ function ChatScreen({ id }: { id: ChatId }) {
         contentContainerStyle={{ paddingVertical: 8, width: '100%', maxWidth: 860, alignSelf: 'center' }}
         renderItem={({ item, index }) => {
           const m = item.message;
+          if (item.type === 'note') {
+            return (
+              <View style={{ alignSelf: 'center', alignItems: 'center', gap: 4, maxWidth: 300, paddingVertical: 14 }}>
+                <Icon name="lock" size={16} color={c.muted} />
+                <Text size={13} color={c.muted} style={{ textAlign: 'center' }}>{item.text}</Text>
+              </View>
+            );
+          }
           const older = items[index + 1]?.message;
           const mine = item.type === 'pending' || item.message.sender_id === me;
           const newDay = !older || dayLabel(older.created_at) !== dayLabel(m.created_at);
@@ -183,11 +224,12 @@ function ChatScreen({ id }: { id: ChatId }) {
           const olderItem = items[index + 1];
           const sameSender = !!olderItem && olderItem.type !== 'pending' && olderItem.message.sender_id === senderId && !newDay;
           const statusOf = (x: Line) =>
-            x.type === 'call' ? null : x.type === 'pending' ? (x.message.error ? 'failed' : 'pending')
+            x.type === 'call' || x.type === 'note' ? null : x.type === 'pending' ? (x.message.error ? 'failed' : 'pending')
               : x.message.sender_id !== me ? null : x.message.created_at <= readUpTo ? 'seen' : x.message.created_at <= deliveredUpTo ? 'delivered' : 'sent';
           const newer = items[index - 1];
+          const warningOf = (x: Line) => (x.type === 'sent' ? contentOf(id, x).warning : undefined);
           const last = !newer || newer.type === 'call' || (newer.type === 'pending' ? me : newer.message.sender_id) !== senderId
-            || statusOf(newer) !== statusOf(item) || newer.message.created_at - m.created_at > RUN_MS
+            || statusOf(newer) !== statusOf(item) || warningOf(newer) !== warningOf(item) || newer.message.created_at - m.created_at > RUN_MS
             || dayLabel(newer.message.created_at) !== dayLabel(m.created_at);
           const sender = isGroup && !mine && !sameSender ? (names.get(senderId ?? '') ?? 'Former member') : null;
           return (
@@ -196,7 +238,7 @@ function ChatScreen({ id }: { id: ChatId }) {
               {item.type === 'call' ? (
                 <CallBubble call={item.call} mine={mine} sender={sender} onPress={callable && !current ? callAgain : undefined} />
               ) : (
-                <MessageBubble item={item} mine={mine} sender={sender} status={statusOf(item)} last={last} onLongPress={showOptions} onInfo={hasReceipts ? openInfo : undefined} />
+                <MessageBubble conversationId={id} item={item} mine={mine} sender={sender} status={statusOf(item)} last={last} onLongPress={showOptions} onInfo={hasReceipts ? openInfo : undefined} />
               )}
             </View>
           );

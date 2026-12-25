@@ -6,7 +6,8 @@ import { Platform } from 'react-native';
 import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
 import { convex, PermanentError } from './backend';
-import { fetchFile } from './files';
+import { fetchFile, type FileRef } from './files';
+import { sealBlob, sealFile } from './sealed-files';
 
 export type LocalFile = { uri: string; name: string; mime: string; durationMs?: number };
 
@@ -36,16 +37,42 @@ export async function pickDocument(): Promise<LocalFile | null> {
   return asset ? { uri: asset.uri, name: asset.name, mime: asset.mimeType ?? 'application/octet-stream' } : null;
 }
 
-/** Uploads to the chat, or as a profile photo when no chat is given. */
-export async function upload(file: LocalFile, conversation_id?: Id<'conversations'>): Promise<Id<'_storage'>> {
+export type Uploaded = { key: Id<'_storage'>; secret: string; size: number };
+
+/** Encrypts a file for a chat and uploads that. Only a message can carry the `secret` to the others. */
+export async function uploadSealed(file: LocalFile, conversation_id: Id<'conversations'>): Promise<Uploaded> {
+  const { web, native, size } = await openLocal(file);
+  if (web) {
+    const { sealed, secret } = await sealBlob(web);
+    return { key: await post(sealed, null, SEALED, conversation_id), secret, size };
+  }
+  const { sealed, secret } = await sealFile(native!);
+  try {
+    return { key: await post(null, sealed, SEALED, conversation_id), secret, size };
+  } finally {
+    sealed.delete();
+  }
+}
+
+/** Profile photos are not encrypted: everyone who is signed in can see them. */
+export async function uploadPhoto(file: LocalFile) {
+  const { web, native } = await openLocal(file);
+  // Recorders and pickers may add parameters ("audio/webm;codecs=opus") that storage does not need.
+  return post(web, native, file.mime.split(';')[0]);
+}
+
+const SEALED = 'application/octet-stream';
+
+async function openLocal(file: LocalFile) {
   const web = Platform.OS === 'web' ? await (await fetch(file.uri)).blob() : null;
   const native = web ? null : new File(file.uri);
   if (native && !native.exists) throw new PermanentError('The file is no longer on this phone.');
   const size = web?.size ?? native?.size ?? 0;
   if (size > MAX_BYTES) throw new PermanentError('Files can be up to 50 MB.');
-  // Recorders and pickers may add parameters ("audio/webm;codecs=opus") that storage does not need.
-  const mime = file.mime.split(';')[0];
+  return { web, native, size };
+}
 
+async function post(web: Blob | null, native: File | null, mime: string, conversation_id?: Id<'conversations'>) {
   const url = await convex.mutation(api.messages.uploadUrl, { conversation_id });
   const headers = { 'Content-Type': mime };
   const { status, body } = native
@@ -56,9 +83,10 @@ export async function upload(file: LocalFile, conversation_id?: Id<'conversation
 }
 
 /** Hands a chat file to the system's open/share sheet, or to the browser's downloads. */
-export async function openFile(key: string, name: string, mime?: string | null) {
-  const uri = await fetchFile(key, name);
-  if (Platform.OS !== 'web') return Sharing.shareAsync(uri, { mimeType: mime ?? undefined });
+export async function openFile(ref: FileRef & { name: string }) {
+  const { name, mime } = ref;
+  const uri = await fetchFile(ref);
+  if (Platform.OS !== 'web') return Sharing.shareAsync(uri, { mimeType: mime });
   // Never opened in a tab: a web page someone sent would then run as part of this app.
   const link = Object.assign(document.createElement('a'), { href: uri, download: name });
   link.click();
